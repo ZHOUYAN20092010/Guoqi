@@ -1845,9 +1845,17 @@ a {
   stroke-linecap: round;
 }
 
-/* 有抽屉开关的页面（非表单页）给顶栏留出空间 */
+/* 有抽屉开关的页面（非表单页）给顶栏留出空间。
+   开关自身是 fixed + top: max(10px, safe-area-top)，这里必须跟着同一个安全区走：
+   只写死 64px 的话，刘海屏（safe-area-top 59~95px）按钮会下移压住「保质期」标题，
+   在 HA 的 iframe 里尤其明显（截图复现过）。50 = 按钮 34 高 + 16 间距 */
+/* 顶部留白要同时满足两件事：
+   1) 让开 fixed 的抽屉按钮（34 高 + top 10 = 底部 44）
+   2) iOS 把页面嵌进 HA 的 iframe 时，env(safe-area-inset-top) 经常是 0，
+      只写 calc(env + 50) 会算成 60，标题离按钮只剩 16px，看起来像被压住。
+   所以加一个 76 的下限：env 为 0 时也有 32 的间距，有刘海时按 safe-area 继续往下让。 */
 .app-shell.has-toggle .app-main {
-  padding-top: 64px;
+  padding-top: max(76px, calc(max(10px, env(safe-area-inset-top)) + 50px));
 }
 
 .app-side {
@@ -2218,7 +2226,7 @@ a {
    手机形态（<640）完全不变，仍是抽屉
    640~899 是平板档，侧栏收窄、内边距收紧，下面单独一段覆盖
    ============================================================ */
-@media (min-width: 640px) {
+@media (min-width: 1200px) {
   .app-shell {
     max-width: 980px;
   }
@@ -2327,7 +2335,7 @@ a {
 /* ============================================================
    移动端补丁（< 900px，即抽屉形态。桌面不需要这些）
    ============================================================ */
-@media (max-width: 899px) {
+@media (max-width: 1199px) {
   /* iOS Safari 的硬规则：输入框字号 < 16px 时，一聚焦就把整个页面放大，
      而且放大后不会自己缩回去。表单主体已是 17px，这里兜住侧栏那两个输入框。
      平板也算触屏，所以这条留在 899 这一档。 */
@@ -2356,46 +2364,116 @@ a {
 }
 
 /* ============================================================
-   平板档（640–899）：侧栏常驻但收窄
-   这一档的空间刚好够「侧栏 + 一列卡片」，用抽屉反而浪费宽度
+   平板档（640–1199）：抽屉 + 底部 TabBar + 两列卡片
+   这一档不再常驻侧栏——iPad 竖屏只有 768 宽，侧栏一占就去掉四分之一，
+   实际能放的卡片还不如手机。底部导航 + 两列更接近平板上的常用形态。
+   常驻侧栏留给 ≥1200 的桌面。
    ============================================================ */
-@media (min-width: 640px) and (max-width: 899px) {
-  :root {
-    /* 27vw 在 640 → 172、899 → 242，两端用 clamp 兜住最小值 */
-    --side-w: clamp(196px, 27vw, 240px);
+@media (min-width: 640px) and (max-width: 1199px) {
+  /* 容器 860：两列各约 412，56px 缩略图配三行文字刚好不挤 */
+  .app-shell {
+    max-width: 860px;
   }
 
   .app-main {
-    max-width: none;
-    padding: 20px 20px 96px;
+    padding: 20px 24px 120px;
   }
 
   .app-shell.has-toggle .app-main {
-    padding-top: 20px;
+    padding-top: max(76px, calc(max(10px, env(safe-area-inset-top)) + 50px));
+  }
+
+  /* 抽屉开关贴着内容列左边，别跟着视口跑到屏幕最左 */
+  .side-toggle {
+    left: max(16px, calc(50% - 430px + 8px));
+  }
+
+  .tabbar {
+    /* 平板档底部导航跟着 860 的容器走会被拉成 5 个 172px 的大格子，
+       图标散得太开；保持 560 居中，和手机的密度一致。
+       居中后左右会露出页面背景，直接贴底像被切了一刀，改成离底 10px 的浮岛 */
+    max-width: 560px;
+    bottom: 10px;
+    border: 0.5px solid var(--separator);
+    border-radius: 18px;
+  }
+
+  /* 筛选条同理：手机等分好看，平板上等分会把 5 个短词摊到 150px 一格，
+     看着像没排满。改成按内容宽度排、整体居中 */
+  .segmented {
+    width: fit-content;
+    margin-inline: auto;
+  }
+
+  .segmented .chip {
+    flex: 0 0 auto;
+    padding-inline: 18px;
+  }
+
+  .fab {
+    right: max(20px, calc(50% - 430px + 20px));
+    bottom: calc(92px + env(safe-area-inset-bottom));
   }
 
   .title {
-    font-size: 1.75rem;
+    font-size: 2rem;
   }
 
-  .side-brand {
-    font-size: 1.1875rem;
+  /* 两列卡片：列表容器原本是「一整块白卡 + 行间发丝线」，
+     网格下要拆开容器，让每个 li 自己成为一张卡。
+     用 :has 限定成「li 里是 .item 的那种列表」（首页清单、商品库），
+     品牌 / 分类位置那几页的 li 是 brand-item / opt-manage-item，
+     保持原来的整块卡片，别被拆散 */
+  .item-list:has(> li > .item) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    background: none;
+    box-shadow: none;
+    border-radius: 0;
+    overflow: visible;
   }
 
-  /* 侧栏只有 200 出头，四个入口的文字要再小一点才排得下 */
-  .side-links .side-item-link {
-    font-size: 0.6562rem;
-    gap: 2px;
-    padding: 7px 1px;
+  .item-list:has(> li > .item) > li {
+    min-width: 0;
+  }
+
+  .item-list:has(> li > .item) > li + li > .item {
+    border-top: 0;
+  }
+
+  .item-list:has(> li > .item) .item {
+    height: 100%;
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow-card);
   }
 
   .form-bar {
-    width: min(604px, calc(100vw - 40px));
+    right: 24px;
+    left: 24px;
+    width: auto;
+    transform: none;
+  }
+
+  /* 宽度够，统计页四个 KPI 一行放得下 */
+  .stat-grid {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+  }
+
+  .trend {
+    height: 120px;
+  }
+
+  .donut {
+    width: 156px;
+    height: 156px;
   }
 }
 
-/* 常驻侧栏时，底部操作条要避开侧栏并跟内容列对齐（没有 TabBar，贴底） */
-@media (min-width: 640px) {
+/* 常驻侧栏（桌面档）时，底部操作条要避开侧栏并跟内容列对齐（没有 TabBar，贴底） */
+@media (min-width: 1200px) {
   .bulk-bar {
     bottom: 0;
     left: calc(50% + (var(--side-w) / 2));
@@ -3507,7 +3585,7 @@ a {
 }
 
 /* iOS Safari：输入框字号 < 16px 一聚焦就整页放大 */
-@media (max-width: 899px) {
+@media (max-width: 1199px) {
   .tag-input {
     font-size: 1rem;
   }
