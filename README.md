@@ -673,31 +673,39 @@ docker run -d --name expiry --restart unless-stopped \
 | 打开是白屏 | 走了 ingress；用 `:8100` 直连，或反代时不要加路径前缀 |
 | 状态反复重启 | 看加载项日志最后几行，`/data` 权限或 SQLite 打不开居多 |
 
-### 在 HA 的 Home 仪表盘里加一个「保质期」视图
+### 在 HA 的 Home 仪表盘里嵌入整个 App
 
-`scripts/ha_expiry_view.json` 是一份可直接用的 Lovelace 视图配置，**sections 布局**，
-和 `Home` 仪表盘（`url_path: home-pad`，侧栏里那一项）其余视图保持同一套主题：
-`theme: Liquid Glass`、同样的渐变背景、玻璃圆角卡片。`max_columns: 2`，宽屏左右两列，手机单列。
+`scripts/ha_expiry_view.json` 是一份可直接用的 Lovelace 视图配置：**整个 App 通过 iframe 嵌进
+`Home` 仪表盘**（`url_path: home-pad`），入库、出库、统计、扫码、设置都在同一个页面里，不用跳转。
+视图类型是 `panel`（单卡铺满），和其余视图共用 `theme: Liquid Glass` 与同一张渐变背景。
 
-内容：
+**前置条件：App 必须有一个 HTTPS 入口。**
 
-| 卡片 | 数据来源 |
+HA 自己是 http（`http://<HA>:8100`），而公网访问 HA 是 https。浏览器不允许 https 页面里嵌 http 的
+iframe（混合内容），所以要给加载项单独一条反代：
+
+| 项 | 值 |
 |---|---|
-| 标题（图标 + 在库/临期/过期一行摘要） | `custom:button-card`，读三个 `sensor.expiry_*` 的 state |
-| 2×2 数字格（在库 / 临期 / 已过期 / 最近到期） | 同上，`unknown` 显示为 `—` |
-| 最近到期（名称 · 日期 · 还有几天） | `sensor.expiry_next` 的两个属性 `名称` / `到期日` |
-| 过期红色提示（只在 `expired > 0` 时出现） | `conditional` + `numeric_state` |
-| 打开保质期管家（渐变按钮） | `tap_action: url` → `http://<HA地址>:8100` |
+| 域名 | `guoqila.kooldns.cn`（任意子域名，证书用现有 `*.kooldns.cn`） |
+| 上游 | `http://192.168.50.5:8100` |
+| 路径 | 转发到 `/`，**不要加前缀**（前端用绝对资源路径） |
+| `X-Frame-Options` | **不要加**。跨子域算不同源，`SAMEORIGIN` 会让 iframe 直接白屏 |
+| 上传大小 | ≥ 20MB（传商品照片） |
+
+加载项本身不发送 `X-Frame-Options` / CSP，所以只要反代不额外加头就能嵌。
 
 **怎么放进去**：打开 Home 仪表盘 → 右上角「编辑仪表盘」→ 右上角 ⋮ →「原始配置编辑器」，
-把 JSON 里那个对象整体粘到 `views: [...]` 数组末尾（注意前一项后面补个逗号），保存。
-`path` 是 `expiry`，URL 就是 `/home-pad/expiry`，顶部 tab 末尾会出现一个苹果图标。
+把 JSON 对象粘到 `views: [...]` 末尾（前一项补逗号），保存。URL 是 `/home-pad/expiry`。
 
-**两点注意**：
+**已知限制**：
 
-- 库里没有数据时四个数字都是 0、最近到期是 `—`，这是正常的（视图只做展示，不写数据）。
-- 按钮指向的是**局域网地址**。从外网打开 HA 时点它不会通，除非把 8100 也反代到公网
-  （见上面「外网访问」那段），届时把 `url_path` 换成公网地址即可。
+- **iframe 里调摄像头在 iOS Safari / HA App 上大概率被拦**，扫码按钮点了可能没反应；
+  手输条码、手动录入、出库、统计、照片上传都不受影响。真机要扫码还是用 App 原地址。
+- ingress 方式不可行（前端是 `createWebHistory` + 绝对资源路径，挂在
+  `/api/hassio_ingress/<token>/` 下会 404 白屏），所以这里走独立子域名。
+- **只想要「数字概览」而不是嵌 App**：早先做过一版 `sections` 布局的传感器卡片视图
+  （标题 + 2×2 数字格 + 最近到期 + 过期红条），数据源是 `sensor.expiry_*`，
+  需要时用 `git log scripts/ha_expiry_view.json` 找回旧版。
 
 ---
 
