@@ -673,12 +673,13 @@ docker run -d --name expiry --restart unless-stopped \
 | 打开是白屏 | 走了 ingress；用 `:8100` 直连，或反代时不要加路径前缀 |
 | 状态反复重启 | 看加载项日志最后几行，`/data` 权限或 SQLite 打不开居多 |
 
-### 在 HA 概览里加一个「保质期」视图
+### 在 HA 的 Home 仪表盘里加一个「保质期」视图
 
-`scripts/ha_expiry_view.json` 是一份可直接用的 Lovelace 视图配置，深色玻璃风格，
-和现有 `主页 / 监控 / 控制` 那几页保持同一套主题（`theme: Liquid Glass`、同样的渐变背景与圆角）。
+`scripts/ha_expiry_view.json` 是一份可直接用的 Lovelace 视图配置，**sections 布局**，
+和 `Home` 仪表盘（`url_path: home-pad`，侧栏里那一项）其余视图保持同一套主题：
+`theme: Liquid Glass`、同样的渐变背景、玻璃圆角卡片。`max_columns: 2`，宽屏左右两列，手机单列。
 
-内容就五张卡：
+内容：
 
 | 卡片 | 数据来源 |
 |---|---|
@@ -688,9 +689,9 @@ docker run -d --name expiry --restart unless-stopped \
 | 过期红色提示（只在 `expired > 0` 时出现） | `conditional` + `numeric_state` |
 | 打开保质期管家（渐变按钮） | `tap_action: url` → `http://<HA地址>:8100` |
 
-**怎么放进去**：概览页右上角「编辑仪表盘」→ 右上角 ⋮ →「原始配置编辑器」，
-把 JSON 里那个对象整体粘到 `views: [...]` 数组末尾（注意逗号），保存。
-`path` 是 `expiry`，所以 URL 是 `/lovelace/expiry`，顶部 tab 会出现一个苹果图标。
+**怎么放进去**：打开 Home 仪表盘 → 右上角「编辑仪表盘」→ 右上角 ⋮ →「原始配置编辑器」，
+把 JSON 里那个对象整体粘到 `views: [...]` 数组末尾（注意前一项后面补个逗号），保存。
+`path` 是 `expiry`，URL 就是 `/home-pad/expiry`，顶部 tab 末尾会出现一个苹果图标。
 
 **两点注意**：
 
