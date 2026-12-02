@@ -27,9 +27,14 @@ npm run dev                                # → http://localhost:5173
 首次拉代码需要装依赖：
 
 ```bash
-cd backend && python -m venv .venv && ./.venv/Scripts/python.exe -m pip install -r requirements.txt
+# Windows：用 py 启动器，避免撞上微软商店的 python.exe 占位符
+cd backend && py -3.13 -m venv .venv && ./.venv/Scripts/python.exe -m pip install -r requirements.txt
+# macOS / Linux：python3 -m venv .venv && ./.venv/bin/python -m pip install -r requirements.txt
+
 cd frontend && npm install
 ```
+
+> **虚拟环境必须用系统里的真 Python 建**，不要指向编辑器或工具自带的私有运行时——那些目录在工具升级后会被替换或删除，`.venv` 会跟着失效，报 `Fatal error in launcher` 或直接找不到解释器。建完可以用 `./.venv/Scripts/python.exe -c "import sys; print(sys.base_prefix)"` 确认指向的是哪个 Python。
 
 VS Code 直接打开项目根目录即可，`.vscode/` 里已配好推荐扩展和 Python 解释器路径。
 
