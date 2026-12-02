@@ -1,0 +1,779 @@
+<!--
+  商品档案页：新建 / 编辑同一个组件。
+
+  路由：
+  - /sku/new             新建；支持 ?code=xxx（扫码页发现没这个码时带过来）
+  - /sku/:id             编辑；同时用来展示二维码和做入库出库
+
+  【为什么商品和物品分开】
+  这里填的是"这个商品长什么样"（名称、单位、保质期天数），长期复用；
+  入库时才按它生成一条有到期日的物品记录。改档案不会改历史批次。
+
+  【二维码】由后端 /api/skus/{id}/qr.svg 生成，矢量图，放大不糊。
+             src 带了 updated_at 做版本号，改了码才不会看到旧图。
+-->
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+
+import { api } from '@/api/client'
+import { brandCategoryOptions, dateStr, daysLeft, unitOptions } from '@/data/options'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
+import { useItemsStore } from '@/stores/items'
+import type { Brand, Sku, StockResult, UploadResult } from '@/types'
+
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import OptionPicker from '@/components/OptionPicker.vue'
+
+const route = useRoute()
+const router = useRouter()
+const store = useItemsStore()
+
+/** 路径里的 id。0 = 新建。 */
+const skuId = computed(() => {
+  const raw = route.params.id
+  const id = Number(Array.isArray(raw) ? raw[0] : raw)
+  return Number.isInteger(id) && id > 0 ? id : 0
+})
+const isEdit = computed(() => skuId.value > 0)
+
+interface FormState {
+  name: string
+  code: string
+  category: string
+  unit: string
+  location: string
+  group_id: number
+  brand_id: number
+  image: string
+  shelf_life_days: number
+  note: string
+  /** 标签是整份提交的：保存时传什么就是什么，所以直接在表单里维护数组 */
+  tags: string[]
+}
+
+const form = reactive<FormState>({
+  name: '',
+  code: '',
+  category: '',
+  unit: '件',
+  location: '',
+  group_id: 0,
+  brand_id: 0,
+  image: '',
+  shelf_life_days: 0,
+  note: '',
+  tags: [],
+})
+
+const sku = ref<Sku | null>(null)
+const loading = ref(false)
+const saving = ref(false)
+const removing = ref(false)
+const busy = ref(false)
+const error = ref('')
+const flash = ref('')
+const copied = ref(false)
+/** 删除确认弹层。不用 window.confirm：预览面板 / iframe 里可能被拦掉 */
+const pendingDelete = ref(false)
+
+/**
+ * 未保存保护：改档案也要填不少字段，误触返回不该白改。
+ * tags 是数组，展开一份再序列化，避免快照跟着引用一起变。
+ */
+const guard = useUnsavedGuard(() => ({ ...form, tags: [...form.tags] }))
+const { pending: leavePending, stay: cancelLeave, leave: confirmLeave } = guard
+
+const qrUrl = computed(() => {
+  if (!sku.value) return ''
+  const version = encodeURIComponent(sku.value.updated_at)
+  return `/api/skus/${sku.value.id}/qr.svg?v=${version}`
+})
+
+/** 保质期天数的实时提示：让用户知道入库时会算成哪天到期 */
+const shelfHint = computed(() => {
+  if (!form.shelf_life_days) return '0 表示不自动算到期日，入库时手动选'
+  return `入库时按今天 + ${form.shelf_life_days} 天自动填到期日（${dateStr(form.shelf_life_days)}）`
+})
+
+// ---------------------------------------------------------------------------
+// 主图
+// ---------------------------------------------------------------------------
+//
+// 手机直出的照片动辄 4MB，直接传会让磁盘和加载都很难看。
+// 所以先在浏览器里用 canvas 压到长边 1200、JPEG 质量 0.82（通常 100~250KB），
+// 再上传。后端只负责存字节，不做图像处理——省掉 Pillow 这个依赖。
+
+const fileInput = ref<HTMLInputElement | null>(null)
+const imageBusy = ref(false)
+const MAX_IMAGE_EDGE = 1200
+
+function pickImage() {
+  if (imageBusy.value) return
+  fileInput.value?.click()
+}
+
+/**
+ * 把用户选的图片压成 JPEG。
+ *
+ * createImageBitmap 带 imageOrientation: 'from-image'，否则 iPhone 竖拍的照片
+ * 会被转 90 度（EXIF 里写明了方向，canvas 默认不认）。
+ * 浏览器解不了这种格式（比如 HEIC）时返回 null，交给调用方提示。
+ */
+async function compressImage(file: Blob): Promise<Blob | null> {
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
+    const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(bitmap.width, bitmap.height))
+    const width = Math.max(1, Math.round(bitmap.width * scale))
+    const height = Math.max(1, Math.round(bitmap.height * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    ctx.drawImage(bitmap, 0, 0, width, height)
+    bitmap.close()
+    return await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.82),
+    )
+  } catch {
+    return null
+  }
+}
+
+async function onFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const picked = input.files?.[0]
+  if (!picked) return
+
+  imageBusy.value = true
+  error.value = ''
+  try {
+    // 先把字节读进内存再清空 input。
+    // Chromium 在 input.value = '' 之后会让原来那个 File 的底层引用失效，
+    // 之后再 canvas 解码就会报 ERR_BLOB_REFERENCED_FILE_UNAVAILABLE。
+    // 清空本身还是必要的：同一张图删掉再选一次，不重置就不会触发 change。
+    const raw = new Blob([await picked.arrayBuffer()], { type: picked.type })
+    input.value = ''
+
+    const blob = (await compressImage(raw)) ?? raw
+    if (!/^image\/(jpeg|png|webp)$/.test(blob.type)) {
+      error.value = '这张图浏览器打不开，换成 JPG / PNG 再试'
+      return
+    }
+    const result = await api.upload<UploadResult>('/api/media', blob)
+    // 只改表单里的路径，真正落库要点保存；这样点取消不会改到已有商品
+    form.image = result.path
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '上传失败'
+  } finally {
+    imageBusy.value = false
+  }
+}
+
+function clearImage() {
+  form.image = ''
+}
+
+// ---------------------------------------------------------------------------
+// 品牌
+// ---------------------------------------------------------------------------
+
+const brandOpen = ref(false)
+const brandName = ref('')
+const brandCategory = ref('')
+const brandBusy = ref(false)
+
+async function createBrand() {
+  const name = brandName.value.trim()
+  if (!name || brandBusy.value) return
+  brandBusy.value = true
+  error.value = ''
+  try {
+    const brand = await api.post<Brand>('/api/brands', {
+      name,
+      category: brandCategory.value,
+    })
+    await store.fetchBrands()
+    form.brand_id = brand.id
+    brandOpen.value = false
+    brandName.value = ''
+    brandCategory.value = ''
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '新建品牌失败'
+  } finally {
+    brandBusy.value = false
+  }
+}
+
+/** 现有品牌分类去重，给「新建品牌」的分类下拉做候选 */
+const brandCategories = computed(() => {
+  const seen = new Set<string>(brandCategoryOptions)
+  for (const brand of store.brands) {
+    if (brand.category) seen.add(brand.category)
+  }
+  return [...seen]
+})
+
+// ---------------------------------------------------------------------------
+// 标签
+// ---------------------------------------------------------------------------
+
+const tagInput = ref('')
+const MAX_TAGS = 8
+
+/** 已有标签里还没被选中的，做成「点一下就加」，免得每次都手打 */
+const suggestTags = computed(() =>
+  store.tags
+    .map((t) => t.name)
+    .filter((name) => !form.tags.includes(name))
+    .slice(0, 6),
+)
+
+/**
+ * 加一个标签。
+ *
+ * 可以直接敲新名字——后端会把没有的标签顺手建出来，
+ * 所以这里不用先去侧栏建好再回来选。
+ */
+function addTag(raw?: string) {
+  const name = (raw ?? tagInput.value).trim()
+  if (!name) return
+  if (raw === undefined) tagInput.value = ''
+  if (form.tags.includes(name)) return
+  if (name.length > 12) {
+    error.value = '标签名最长 12 字'
+    return
+  }
+  if (form.tags.length >= MAX_TAGS) {
+    error.value = `最多 ${MAX_TAGS} 个标签`
+    return
+  }
+  error.value = ''
+  form.tags.push(name)
+}
+
+function removeTag(name: string) {
+  form.tags = form.tags.filter((t) => t !== name)
+}
+
+async function load(id: number) {
+  loading.value = true
+  error.value = ''
+  try {
+    const data = await api.get<Sku>(`/api/skus/${id}`)
+    sku.value = data
+    Object.assign(form, {
+      name: data.name,
+      code: data.code,
+      category: data.category,
+      unit: data.unit || '件',
+      location: data.location,
+      group_id: data.group_id,
+      brand_id: data.brand_id ?? 0,
+      image: data.image ?? '',
+      shelf_life_days: data.shelf_life_days,
+      note: data.note,
+      tags: [...(data.tags ?? [])],
+    })
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '加载失败'
+  } finally {
+    loading.value = false
+    guard.markClean()
+  }
+}
+
+onMounted(() => {
+  void store.fetchGroups()
+  void store.fetchTags()
+  void store.fetchBrands()
+})
+
+/**
+ * 用 watch 而不是 onMounted 里直接 load：
+ * /sku/new 保存后会 replace 到 /sku/:id，两条路由共用这个组件实例，
+ * onMounted 不会再跑一次，二维码和库存就会是空的。
+ */
+watch(
+  skuId,
+  (id) => {
+    if (id > 0) {
+      void load(id)
+      return
+    }
+    sku.value = null
+    error.value = ''
+    flash.value = ''
+    const preset = typeof route.query.code === 'string' ? route.query.code.trim() : ''
+    // /sku/1 → /sku/new 不会重建组件，表单是复用的：整份清空，
+    // 否则新建页会带着上一个商品的名称、标签和保质期，很容易存错
+    Object.assign(form, {
+      name: '',
+      code: preset ? preset.toUpperCase() : '',
+      category: '',
+      unit: '件',
+      location: '',
+      group_id: 0,
+      brand_id: 0,
+      image: '',
+      shelf_life_days: 0,
+      note: '',
+      tags: [],
+    })
+    guard.markClean()
+  },
+  { immediate: true },
+)
+
+function validate(): boolean {
+  if (!form.name.trim()) {
+    error.value = '商品名称不能为空'
+    return false
+  }
+  const code = form.code.trim().toUpperCase()
+  if (code && !/^[A-Z0-9][A-Z0-9-]{1,15}$/.test(code)) {
+    error.value = '商品码只能是 2~16 位字母、数字或短横线'
+    return false
+  }
+  const days = Number(form.shelf_life_days)
+  if (!Number.isFinite(days) || days < 0) {
+    error.value = '保质期天数要填 0 或正数'
+    return false
+  }
+  return true
+}
+
+async function save() {
+  error.value = ''
+  if (!validate()) return
+
+  const payload = {
+    name: form.name.trim(),
+    code: form.code.trim().toUpperCase(),
+    category: form.category.trim(),
+    unit: form.unit.trim() || '件',
+    location: form.location.trim(),
+    group_id: Number(form.group_id) || 0,
+    brand_id: Number(form.brand_id) || 0,
+    image: form.image,
+    shelf_life_days: Number(form.shelf_life_days) || 0,
+    note: form.note.trim(),
+    tags: [...form.tags],
+  }
+
+  saving.value = true
+  try {
+    if (isEdit.value) {
+      const updated = await api.patch<Sku>(`/api/skus/${skuId.value}`, payload)
+      sku.value = { ...updated, items: sku.value?.items }
+      guard.markClean()
+      flash.value = '已保存'
+      setTimeout(() => (flash.value = ''), 1800)
+    } else {
+      const created = await api.post<Sku>('/api/skus', payload)
+      // 建完直接进详情：用户马上能看到二维码和入库按钮
+      guard.markClean()
+      await router.replace(`/sku/${created.id}`)
+    }
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '保存失败'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function adjust(delta: 1 | -1) {
+  const current = sku.value
+  if (!current || busy.value) return
+  if (delta === -1 && current.stock <= 0) return
+
+  busy.value = true
+  error.value = ''
+  try {
+    const res = await api.post<StockResult>(`/api/skus/${current.id}/stock`, { delta, qty: 1 })
+    // 只刷新库存和批次，不整份 load()：表单里可能还有没保存的修改，
+    // 整份回填会把用户刚改的名字 / 保质期悄悄冲掉
+    const fresh = await api.get<Sku>(`/api/skus/${current.id}`)
+    sku.value = fresh
+    flash.value = delta === 1 ? `已入库 1 ${res.sku.unit}` : `已出库 1 ${res.sku.unit}`
+    setTimeout(() => (flash.value = ''), 1800)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '操作失败'
+  } finally {
+    busy.value = false
+  }
+}
+
+function remove() {
+  if (!isEdit.value || removing.value) return
+  pendingDelete.value = true
+}
+
+async function confirmRemove() {
+  if (!isEdit.value || removing.value) return
+  removing.value = true
+  error.value = ''
+  try {
+    await api.del(`/api/skus/${skuId.value}`)
+    pendingDelete.value = false
+    guard.markClean()
+    await router.replace('/skus')
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '删除失败'
+    pendingDelete.value = false
+  } finally {
+    removing.value = false
+  }
+}
+
+async function copyCode() {
+  if (!sku.value) return
+  try {
+    await navigator.clipboard.writeText(sku.value.code)
+    copied.value = true
+    setTimeout(() => (copied.value = false), 1500)
+  } catch {
+    error.value = '复制失败，长按上面的码手动复制'
+  }
+}
+
+function fmtQty(n: number): string {
+  return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)))
+}
+
+function batchText(expireOn: string): string {
+  const days = daysLeft(expireOn)
+  if (days === null) return '未标日期'
+  if (days < 0) return `过期 ${-days} 天`
+  if (days === 0) return '今天到期'
+  return `还剩 ${days} 天`
+}
+
+function goBack() {
+  if (window.history.length > 1) router.back()
+  else void router.replace('/skus')
+}
+</script>
+
+<template>
+  <section>
+    <header class="page-head">
+      <div class="page-head-left">
+        <button class="back" type="button" aria-label="返回" @click="goBack">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 5 8 12l7 7" />
+          </svg>
+        </button>
+        <div>
+          <h1 class="title">{{ isEdit ? '商品' : '新建商品' }}</h1>
+          <p class="subtitle">{{ isEdit ? '改完点保存' : '取名、定单位，码会自动生成' }}</p>
+        </div>
+      </div>
+      <button v-if="isEdit" class="btn btn-danger-text" type="button" @click="remove">
+        删除
+      </button>
+    </header>
+
+    <p v-if="loading" class="state">加载中…</p>
+
+    <form v-else class="form" @submit.prevent="save">
+      <!-- 编辑态才有二维码和库存：新建时还没有 id，也还没东西在库 -->
+      <section v-if="isEdit && sku" class="form-section">
+        <h2 class="form-section-title">商品码</h2>
+        <div class="form-group">
+          <div class="qr-row">
+            <img class="qr-img" :src="qrUrl" :alt="`商品码 ${sku.code}`" />
+            <div class="qr-info">
+              <p class="qr-code">{{ sku.code }}</p>
+              <p class="qr-hint">扫这个码，入库 +1、出库 −1</p>
+              <button class="btn btn-ghost qr-copy" type="button" @click="copyCode">
+                {{ copied ? '已复制' : '复制码' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="isEdit && sku" class="form-section">
+        <h2 class="form-section-title">库存</h2>
+        <div class="form-group">
+          <div class="stock-row">
+            <p class="stock-value">
+              {{ fmtQty(sku.stock) }}<span class="stock-unit">{{ sku.unit }}</span>
+            </p>
+            <div class="stock-btns">
+              <button class="btn btn-primary" type="button" :disabled="busy" @click="adjust(1)">
+                +1
+              </button>
+              <button class="btn" type="button" :disabled="busy || sku.stock <= 0" @click="adjust(-1)">
+                −1
+              </button>
+            </div>
+          </div>
+
+          <div v-if="sku.items && sku.items.length" class="batch-list">
+            <div v-for="batch in sku.items" :key="batch.id" class="batch">
+              <span class="batch-date">{{ batch.expire_on || '未标日期' }}</span>
+              <span class="batch-qty">{{ fmtQty(batch.qty) }} {{ batch.unit }}</span>
+              <span class="batch-left">{{ batchText(batch.expire_on) }}</span>
+            </div>
+          </div>
+          <p v-else class="field-hint">当前没有在库批次，点 +1 入库一条</p>
+        </div>
+      </section>
+
+      <section class="form-section">
+        <div class="form-group">
+          <label class="field">
+            <span class="field-label">名称 <em>*</em></span>
+            <input v-model="form.name" type="text" maxlength="80" placeholder="比如：全脂牛奶" />
+          </label>
+
+          <label class="field">
+            <span class="field-label">商品码</span>
+            <input
+              v-model="form.code"
+              type="text"
+              maxlength="16"
+              autocapitalize="characters"
+              placeholder="留空自动生成，如 GQ-7K3M"
+            />
+            <span class="field-hint">只能用字母、数字和短横线，2~16 位；也可以自己取好记的</span>
+          </label>
+
+          <div class="field">
+            <span class="field-label">品牌</span>
+            <div class="brand-row">
+              <select v-model.number="form.brand_id" class="brand-select" aria-label="品牌">
+                <option :value="0">无品牌</option>
+                <option v-for="b in store.brands" :key="b.id" :value="b.id">
+                  {{ b.category ? `${b.category} · ` : '' }}{{ b.name }}
+                </option>
+              </select>
+              <button class="btn btn-ghost" type="button" @click="brandOpen = !brandOpen">
+                {{ brandOpen ? '收起' : '＋ 新建' }}
+              </button>
+            </div>
+
+            <div v-if="brandOpen" class="brand-new">
+              <input v-model="brandName" type="text" maxlength="24" placeholder="品牌名，如 伊利" />
+              <select v-model="brandCategory" aria-label="品牌分类">
+                <option value="">未分类</option>
+                <option v-for="c in brandCategories" :key="c" :value="c">{{ c }}</option>
+              </select>
+              <button
+                class="btn btn-primary"
+                type="button"
+                :disabled="brandBusy || !brandName.trim()"
+                @click="createBrand"
+              >
+                保存
+              </button>
+            </div>
+
+            <span class="field-hint">
+              品牌按分类归拢，左侧栏点品牌就能筛出它家的商品；留空就是无品牌
+            </span>
+          </div>
+
+          <div class="field-row">
+            <label class="field field-grow">
+              <span class="field-label">单位</span>
+              <select v-model="form.unit">
+                <option v-for="u in unitOptions" :key="u" :value="u">{{ u }}</option>
+                <!-- 老数据里可能有不在清单里的单位（比如「公斤」），留着别丢 -->
+                <option v-if="!unitOptions.includes(form.unit)" :value="form.unit">
+                  {{ form.unit }}（旧值）
+                </option>
+              </select>
+            </label>
+            <div class="field field-grow">
+              <span class="field-label">分类</span>
+              <OptionPicker
+                v-model="form.category"
+                kind="category"
+                label="分类"
+                empty-label="未分类"
+              />
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field field-grow">
+              <span class="field-label">位置</span>
+              <OptionPicker
+                v-model="form.location"
+                kind="location"
+                label="位置"
+                empty-label="不填"
+              />
+            </div>
+            <label class="field field-grow">
+              <span class="field-label">分组</span>
+              <select v-model.number="form.group_id">
+                <option :value="0">未分组</option>
+                <option v-for="g in store.groups" :key="g.id" :value="g.id">{{ g.name }}</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section class="form-section">
+        <h2 class="form-section-title">主图</h2>
+        <div class="form-group">
+          <div class="image-picker">
+            <button
+              v-if="form.image"
+              class="image-thumb"
+              type="button"
+              :disabled="imageBusy"
+              aria-label="更换主图"
+              @click="pickImage"
+            >
+              <img :src="form.image" alt="商品主图" />
+              <span v-if="imageBusy" class="image-mask">上传中…</span>
+            </button>
+            <button
+              v-else
+              class="image-empty"
+              type="button"
+              :disabled="imageBusy"
+              @click="pickImage"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="5" width="18" height="14" rx="2.5" />
+                <circle cx="9" cy="10" r="1.6" />
+                <path d="m4.5 17 4.8-4.6 3.2 3 2.4-2.2 4.6 3.8" />
+              </svg>
+              <span>{{ imageBusy ? '上传中…' : '加一张图' }}</span>
+            </button>
+
+            <div class="image-actions">
+              <div class="image-btns">
+                <button class="btn btn-ghost" type="button" :disabled="imageBusy" @click="pickImage">
+                  {{ form.image ? '换一张' : '选图片' }}
+                </button>
+                <button
+                  v-if="form.image"
+                  class="btn btn-danger-text"
+                  type="button"
+                  :disabled="imageBusy"
+                  @click="clearImage"
+                >
+                  删除
+                </button>
+              </div>
+              <p class="field-hint">拍照或从相册选，会自动压到长边 1200px 再传</p>
+            </div>
+
+            <!-- 隐藏的原生文件选择：样式统一由上面的按钮控制，accept 限定图片 -->
+            <input
+              ref="fileInput"
+              class="image-input"
+              type="file"
+              accept="image/*"
+              @change="onFileChange"
+            />
+          </div>
+        </div>
+      </section>
+
+      <section class="form-section">
+        <h2 class="form-section-title">标签</h2>
+        <div class="form-group">
+          <div class="tag-picker">
+            <span v-for="t in form.tags" :key="t" class="tag-chip is-on">
+              {{ t }}
+              <button
+                class="tag-x"
+                type="button"
+                :aria-label="`移除标签 ${t}`"
+                @click="removeTag(t)"
+              >
+                ×
+              </button>
+            </span>
+            <input
+              v-model="tagInput"
+              class="tag-input"
+              type="text"
+              maxlength="12"
+              placeholder="加标签，回车"
+              @keydown.enter.prevent="addTag()"
+            />
+          </div>
+          <div v-if="suggestTags.length" class="tag-suggest">
+            <button
+              v-for="t in suggestTags"
+              :key="t"
+              class="tag-chip"
+              type="button"
+              @click="addTag(t)"
+            >
+              ＋ {{ t }}
+            </button>
+          </div>
+          <span class="field-hint">
+            最多 8 个，新名字会自动建成标签，之后左侧栏点它就能筛商品
+          </span>
+        </div>
+      </section>
+
+      <section class="form-section">
+        <h2 class="form-section-title">保质期</h2>
+        <div class="form-group">
+          <label class="field">
+            <span class="field-label">默认保质期（天）</span>
+            <input v-model.number="form.shelf_life_days" type="number" min="0" step="1" inputmode="numeric" />
+            <span class="field-hint">{{ shelfHint }}</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="form-section">
+        <h2 class="form-section-title">备注</h2>
+        <div class="form-group">
+          <label class="field">
+            <textarea v-model="form.note" rows="3" maxlength="200" placeholder="开封后 3 天内喝完…" />
+          </label>
+        </div>
+      </section>
+
+      <p v-if="flash" class="state">{{ flash }}</p>
+      <p v-if="error" class="state state-error">{{ error }}</p>
+    </form>
+
+    <div v-if="!loading" class="form-bar">
+      <button class="btn" type="button" @click="goBack">取消</button>
+      <button class="btn btn-primary" type="button" :disabled="saving" @click="save">
+        {{ saving ? '保存中…' : '保存' }}
+      </button>
+    </div>
+
+    <!-- 离开确认：档案改到一半点返回 / 取消时拦一下 -->
+    <ConfirmDialog
+      :open="leavePending"
+      title="放弃未保存的修改？"
+      desc="这个商品这次的改动不会保留。已经保存过的内容不受影响。"
+      confirm-text="放弃离开"
+      cancel-text="继续编辑"
+      danger
+      @cancel="cancelLeave"
+      @confirm="confirmLeave"
+    />
+
+    <!-- 删除确认：不用 window.confirm，预览面板里可能被拦掉 -->
+    <ConfirmDialog
+      :open="pendingDelete"
+      :title="`删除商品「${form.name || '这个商品'}」？`"
+      desc="归档的历史批次和流水会保留，但会脱离这个商品。删掉后要重新建档才能再扫码入库。"
+      confirm-text="删除"
+      danger
+      :busy="removing"
+      @cancel="pendingDelete = false"
+      @confirm="confirmRemove"
+    />
+  </section>
+</template>

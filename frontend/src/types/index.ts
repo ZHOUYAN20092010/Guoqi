@@ -1,0 +1,323 @@
+/**
+ * 前后端共享的数据结构（手写维护）。
+ *
+ * 改字段时三处要对齐：
+ * 1. 这里的 TypeScript 类型；
+ * 2. backend/db.py 的 SCHEMA；
+ * 3. backend/repository.py 的 COLUMNS + backend/service.py 的 _clean()。
+ * 项目小，没上代码生成，改字段名记得全局搜一遍。
+ */
+
+export type ItemStatus = 'active' | 'used' | 'tossed'
+
+/** 清单筛选：active/used/tossed 是真实状态，soon/expired 由到期日现算 */
+export type FilterKey = ItemStatus | 'soon' | 'expired'
+
+export interface Item {
+  id: number
+  name: string
+  barcode: string
+  /** 关联的商品档案 id，0 = 手工散装录入 */
+  sku_id: number
+  category: string
+  qty: number
+  unit: string
+  location: string
+  /** 所属分组，0 = 未分组 */
+  group_id: number
+  /** 列表接口左连带出来的分组名，未分组或单条查询时为 '' */
+  group_name: string
+  /** 'YYYY-MM-DD'，空字符串表示未标日期 */
+  expire_on: string
+  /** 'YYYY-MM-DD'，生产日期；空 = 不知道，进度条退回用入库日 */
+  produced_on: string
+  /** 派生：关联商品档案的主图，手工条目为空串 */
+  image: string
+  note: string
+  status: ItemStatus
+  /** 关联商品档案上的标签（借 sku_id 带出来）。手工散装录入为 [] */
+  tags: string[]
+  created_at: string
+  updated_at: string
+}
+
+export type ItemDraft = Pick<
+  Item,
+  | 'name'
+  | 'barcode'
+  | 'category'
+  | 'qty'
+  | 'unit'
+  | 'location'
+  | 'group_id'
+  | 'expire_on'
+  | 'produced_on'
+  | 'note'
+>
+
+/**
+ * 商品档案：手动填写的模板，一个商品一个码。
+ * 扫码 +1 按它新建一条物品，扫码 -1 按先到期先出扣掉一条。
+ */
+export interface Sku {
+  id: number
+  /** 商品码，如 GQ-7K3M，扫的就是它 */
+  code: string
+  name: string
+  category: string
+  unit: string
+  location: string
+  group_id: number
+  /** 品牌 id，0 = 无品牌。品牌本身是一张表，另有分类 */
+  brand_id: number
+  /** 派生：品牌名（后端 join 出来的），无品牌时为空串 */
+  brand: string
+  /** 主图路径，如 /media/a1b2c3.jpg；空串 = 没图 */
+  image: string
+  /** 默认保质期天数，0 = 入库时不自动算到期日 */
+  shelf_life_days: number
+  note: string
+  created_at: string
+  updated_at: string
+  /** 派生：在库数量合计 */
+  stock: number
+  /** 派生：在库批次数 */
+  batches: number
+  /** 派生：最近到期日，'' 表示在库的都没标日期 */
+  next_expire_on: string
+  /** 派生：最近到期那批的生产日期；没填就退回该批入库日，都没有为 '' */
+  next_start_on: string
+  /** 商品标签名数组。只给商品档案用，和 group_id（归属）是两回事 */
+  tags: string[]
+  /** 只有 /api/skus/code/{code} 会带：在库批次，按先到期先出排好 */
+  items?: Item[]
+}
+
+export type SkuDraft = Pick<
+  Sku,
+  | 'code'
+  | 'name'
+  | 'category'
+  | 'unit'
+  | 'location'
+  | 'group_id'
+  | 'brand_id'
+  | 'image'
+  | 'shelf_life_days'
+  | 'note'
+> & {
+  /** 整份替换：传什么就是什么，不传后端不动 */
+  tags?: string[]
+}
+
+/** 入库/出库接口的返回 */
+export interface StockResult {
+  sku: Sku
+  stock: number
+  delta: number
+  qty: number
+  inbound: boolean
+}
+
+/** 侧栏分组。count 是组内「在库」数量 */
+export interface Group {
+  id: number
+  name: string
+  sort: number
+  count: number
+}
+
+export interface GroupsPayload {
+  groups: Group[]
+  /** 未分组（group_id = 0）的在库数量 */
+  ungrouped: number
+}
+
+/** 当前选中的分组：null = 全部，'none' = 未分组，数字 = 具体分组 */
+export type GroupKey = number | 'none' | null
+
+/**
+ * 商品标签。只作用于商品档案（skus），和分组是两套东西：
+ * 分组是「归属」（一件东西只在一个组），标签是「描述」（可挂多个）。
+ * count 是挂了这个标签的商品档案数，不看库存。
+ */
+export interface Tag {
+  id: number
+  name: string
+  sort: number
+  count: number
+}
+
+export interface TagsPayload {
+  tags: Tag[]
+  /** 商品档案总数，侧栏「全部商品」用 */
+  total: number
+}
+
+/**
+ * 品牌：商品的归属方，自己还带一层分类。
+ *
+ * 和标签的区别：一个商品只能属于一个品牌（brand_id 单值），
+ * 但品牌会按 category 归拢——侧栏「品牌」段就是按分类分组的。
+ */
+export interface Brand {
+  id: number
+  name: string
+  /** 品牌分类，空串 = 未分类（侧栏排在最后） */
+  category: string
+  sort: number
+  /** 这个品牌下有多少个商品档案 */
+  count: number
+}
+
+export interface BrandsPayload {
+  brands: Brand[]
+  total: number
+}
+
+/**
+ * 分类 / 位置候选。
+ *
+ * items 和 skus 上存的仍然是文本，这里只是「下拉里有哪些可选」的字典，
+ * 外加一个引用计数——管理页要显示「这条被 N 条记录用着」，删除前也得靠它拦一下。
+ */
+export interface OptionItem {
+  id: number
+  kind: 'category' | 'location'
+  name: string
+  sort: number
+  /** 有多少条 items / skus 用着这个名字 */
+  count: number
+}
+
+export interface OptionsPayload {
+  categories: OptionItem[]
+  locations: OptionItem[]
+}
+
+/** 上传接口返回：path 直接写进 skus.image */
+export interface UploadResult {
+  path: string
+  bytes: number
+}
+
+/** 批量打标签的返回。affected 是实际变化条数，不是选中的商品数 */
+export interface BulkTagResult {
+  tag_id: number
+  action: 'add' | 'remove'
+  affected: number
+  count: number
+}
+
+/**
+ * 导入结果。
+ * catalog = "kept" 表示这份备份是旧格式（只有 items），
+ * 商品档案和标签保持原样没被清空。
+ */
+export interface ImportResult {
+  imported: number
+  skus: number
+  /** 品牌数。旧备份没有这段，后端会回 0 */
+  brands?: number
+  tags: number
+  links: number
+  catalog: 'replaced' | 'kept'
+  /** 导入前自动快照的文件名（在 data/backup 下），失败时为 null */
+  backup?: string | null
+}
+
+export interface TrashEntry {
+  trash_id: number
+  name: string
+  qty: number
+  unit: string
+  category: string
+  expire_on: string
+  /** 删除时间，格式 YYYY-MM-DD HH:MM:SS */
+  deleted_at: string
+  /** 还剩几天到 7 天保留期，向上取整 */
+  days_left: number
+}
+
+export interface Stats {
+  total: number
+  soon: number
+  expired: number
+  next: number | null
+}
+
+/**
+ * 统计页报表（/api/stats/report）。
+ *
+ * 和 Stats 分开：Stats 是 HA 传感器在轮询的稳定四数字，形状不能随便动；
+ * 这里是画图用的，字段会随图表改。
+ *
+ * 所有数量都是「各商品自己的单位累加」（盒 + 袋 + 件），混合单位时只能看趋势，
+ * 不能当精确总量。
+ */
+export interface ReportBucket {
+  /** 桶的起点日期，日视图是当天，周视图是周一 */
+  key: string
+  /** 轴标签，如 12/1 */
+  label: string
+  /** 出库合计 = used + tossed */
+  out: number
+  used: number
+  tossed: number
+  inbound: number
+}
+
+/** 分布切片：分组或品类二选一，qty 是出库数量，times 是笔数 */
+export interface ReportSlice {
+  name: string
+  id?: number
+  qty: number
+  times: number
+}
+
+/** 出库排行的一行 */
+export interface ReportTop {
+  name: string
+  qty: number
+  times: number
+  unit: string
+}
+
+/** 库存构成切片，count 是条目数，qty 是数量合计 */
+export interface StockSlice {
+  id: number
+  name: string
+  count: number
+  qty: number
+}
+
+export interface StatsReport {
+  days: number
+  from: string
+  to: string
+  /** true = 按天分桶（区间 ≤ 31 天），false = 按周 */
+  daily: boolean
+  summary: {
+    out: number
+    used: number
+    tossed: number
+    inbound: number
+    /** 出库笔数，不是件数 */
+    times: number
+    /** 上一段同样长度的出库量，用来算环比 */
+    prev_out: number
+    /** 在库条目数 */
+    stock: number
+    /** 有出库记录的商品种类数 */
+    kinds: number
+  }
+  trend: ReportBucket[]
+  by_group: ReportSlice[]
+  by_category: ReportSlice[]
+  top: ReportTop[]
+  stock: {
+    total: number
+    groups: StockSlice[]
+    categories: StockSlice[]
+  }
+}

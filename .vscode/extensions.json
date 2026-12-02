@@ -1,0 +1,13 @@
+# 为 VS Code 打开项目根目录时推荐这些扩展
+{
+  "recommendations": [
+    "Vue.volar",
+    "dbaeumer.vscode-eslint",
+    "esbenp.prettier-vscode",
+    "ms-python.python",
+    "ms-python.vscode-pylance",
+    "ms-azuretools.vscode-docker",
+    "humao.rest-client",
+    "usernamehw.errorlens"
+  ]
+}

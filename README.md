@@ -1,0 +1,687 @@
+# 保质期管家
+
+跑在 Home Assistant 上的食物/物品保质期管理应用。前端是 Vue 3 PWA，后端是 Python + aiohttp + SQLite，打包成 HA 加载项，用**独立端口 + 自有子域名**作为主入口（不走 ingress，因为相机和 PWA 都需要顶层页面）。
+
+---
+
+## 快速开始
+
+> **懒人入口**：双击 `scripts/dev.bat`（或执行 `node scripts/dev.mjs`）——一条命令同时起前后端，输出带 `后端`/`前端` 前缀，自动打印手机访问地址，Ctrl+C 全停。
+>
+> 服务是临时进程，**电脑重启或窗口关掉就没了**。浏览器/手机突然打不开，先确认这两个端口在不在听：`netstat -ano | findstr ":5173 :8100"`。
+
+前置：Node 20+、Python 3.13。
+
+```bash
+# 终端 1：后端
+cd backend
+./.venv/Scripts/python.exe app.py          # Windows
+# .venv/bin/python app.py                   # macOS / Linux
+# → http://127.0.0.1:8100
+
+# 终端 2：前端
+cd frontend
+npm run dev                                # → http://localhost:5173
+```
+
+首次拉代码需要装依赖：
+
+```bash
+cd backend && python -m venv .venv && ./.venv/Scripts/python.exe -m pip install -r requirements.txt
+cd frontend && npm install
+```
+
+VS Code 直接打开项目根目录即可，`.vscode/` 里已配好推荐扩展和 Python 解释器路径。
+
+### 想先看效果？灌一批演示数据
+
+统计页、商品库、打印页都需要「有历史」才看得出样子，空库打开全是占位。`scripts/seed_demo.py` 会造 14 个商品、7 个标签、70 天的出入库流水：
+
+```bash
+backend/.venv/Scripts/python.exe scripts/seed_demo.py          # 灌
+backend/.venv/Scripts/python.exe scripts/seed_demo.py --clear   # 撤
+backend/.venv/Scripts/python.exe scripts/seed_demo.py --reset   # 先撤再灌
+```
+
+三条规矩，都是踩过才写下来的：
+
+1. **只删自己灌的**。新建行的 id 记在 `backend/data/.demo-seed.json`，`--clear` 按 id 精确删除；你原有的分组和物品一条不碰，自建的组空了也不删。
+2. **每次动手前整库备份**到 `backend/data/backup/`。用 sqlite 的 `backup()` API 而不是 `cp`——WAL 模式下直接复制 `.db` 会漏掉还在 `-wal` 里没落盘的部分。
+3. **三处数字必须对得上**：先按天生成入库/出库事件，按 FEFO 扣减，剩下的量才写成 `items` 批次。所以「商品库库存 = 流水净额 = 批次合计」，不会出现库存 0 但流水显示还有 10 件的鬼数据。
+
+随机种子固定，重跑结果一样，方便对比截图。
+
+---
+
+## 目录与模块职责
+
+### 根目录
+
+| 文件 | 作用 |
+|---|---|
+| `config.yaml` | HA 加载项清单：端口 8100、watchdog、可调参数（soon_days 等） |
+| `Dockerfile` | 加载项镜像，基础镜像走 DaoCloud 加速 |
+| `.dockerignore` | 构建时排除 node_modules / .venv，减小 context |
+| `scripts/pack-addon.sh` | 打一个干净的加载项目录，直接丢进 HA 的 `/addons` |
+| `scripts/seed_demo.py` | 灌/撤演示数据，只动自己建的行，动手前整库备份 |
+| `.env.example` | 后端环境变量样例（复制成 `.env` 后改） |
+
+### 后端 `backend/`
+
+分层：**控制器 → 业务 → 仓储 → 数据库**。依赖方向只能从上往下，不能反向。
+
+| 文件 | 职责 | 什么时候改它 |
+|---|---|---|
+| `app.py` | 进程入口。日志格式、三个全局中间件、静态托管、启动流程 | 加全局中间件、改日志、改静态策略 |
+| `config.py` | 配置收口：环境变量 + `/data/options.json`，启动时校验 | 加一个配置项 |
+| `errors.py` | `ApiError(status, message)`，业务层唯一该抛的异常 | 需要新的错误分类时（一般不用） |
+| `db.py` | 连接上下文（WAL + 串行锁）、建表 SQL、`_MIGRATIONS` 补列 | 加字段、加索引、改表结构 |
+| `repository.py` | 只写 SQL，只回数据。`COLUMNS` 是可写字段白名单 | 加字段、加查询、改排序 |
+| `service.py` | 业务规则：输入校验、日期口径、统计组装、商品码生成、入库出库 | **绝大多数功能改动在这里** |
+| `routes.py` | HTTP 控制器：解析请求 → 调 service → 返回 JSON；底部是路由总表 | 加接口、改接口参数 |
+| `qr.py` | 商品码 → 二维码 SVG（纯 Python，不需要 Pillow） | 改二维码样式/内容 |
+| `ha_bridge.py` | 把汇总写进 4 个 HA 传感器 | 加传感器、改实体属性 |
+
+### 前端 `frontend/src/`
+
+| 文件 | 职责 | 什么时候改它 |
+|---|---|---|
+| `main.ts` | 挂 Pinia + Router | 全局注册组件库/指令 |
+| `App.vue` | 外壳：侧栏 + 路由出口 + 底部导航 + 抽屉开合状态 | 加全局顶栏、弹层、登录遮罩 |
+| `router/index.ts` | 路由表：五条一级路由（清单/扫码/商品库/品牌/统计/设置）+ 两条物品表单路由 + 两条商品表单路由 + 打印页（`meta.hideTab` 隐藏导航） | 加页面 |
+| `views/HomeView.vue` | 清单页：筛选 tab、搜索、列表；卡片带出关联商品的**主图**和**到期进度条**，标签可点跳商品库；右下角 `+` 进录入 | 改列表展示、加卡片操作 |
+| `views/ItemEditView.vue` | **录入 / 编辑页**（同一组件，靠路径有无 `id` 区分）；到期支持「只填到期日 / 生产日→到期日」两种填法，含进度预览、扫码回填、分组选择、删除 | 改表单字段、改校验、改保存逻辑 |
+| `views/ScanView.vue` | 扫码页：扫**自建商品码** → 查商品 → 入库 +1 / 出库 −1；无摄像头时有手动输入兜底 | 改扫码后的操作 |
+| `views/SkuListView.vue` | 商品库列表：主图、商品码、在库数量、到期提示、标签 chips、到期进度条，可搜索，URL 的 `?tag=` / `?brand=` 是筛选真源；「选择」进入多选，可批量加/移除标签 | 改商品列表展示、改批量操作 |
+| `views/SkuEditView.vue` | **商品档案**（新建/编辑同一组件）：资料表单、主图上传、品牌选择、标签编辑、二维码、库存加减、批次列表、删除 | 改商品字段、改库存交互 |
+| `views/BrandsView.vue` | **品牌管理页**：按品牌分类分组，就地改名 / 换分类 / 删除 / 看该品牌商品；顶部一行新建 | 改品牌整理方式 |
+| `views/OptionsView.vue` | **分类与位置管理页**：两段列表，新建 / 改名 / 删除候选；显示每项被多少条记录引用，有引用就不能删 | 改下拉候选的来源 |
+| `views/PrintView.vue` | **标签打印页**：勾选商品 → A4 网格排二维码，`window.print()` 走原生打印 | 改贴纸排版、改每页行列 |
+| `views/StatsView.vue` | 统计页：KPI 图标卡、出库趋势、出库分布（分组/品类环形图）、排行、库存构成 | 加图表 |
+| `views/SettingsView.vue` | 导入导出（含商品档案、品牌与标签）、商品库 / 品牌管理入口 | 加设置项 |
+| `components/SideBar.vue` | **左侧栏，三段 + 一组固定入口**：分组（管清单）、标签与品牌（管商品库，品牌按名称平铺，段标题右侧「管理」进 `/brands`），都能就地改名/删除；底部六格 新建分组/新建标签/商品库/扫码/统计/设置 同级排列。列表区独立滚动，入口始终可见 | 加侧栏入口、改分组或标签交互 |
+| `components/ExpireBar.vue` | **到期进度条**：清单、商品库、录入页预览共用。起点取生产日期，没有就退回入库日；颜色按剩余天数分绿/橙/红 | 改进度口径、改颜色档位 |
+| `components/OptionPicker.vue` | **分类 / 位置选择器**：下拉 + 「＋」弹层新建，两个表单页共用。记录上的值不在候选里时补一条「（旧值）」 | 改分类位置的录入方式 |
+| `components/TabBar.vue` | 底部导航，`tabs` 数组（宽屏自动隐藏） | 加/减底部入口 |
+| `stores/items.ts` | 清单状态（筛选、列表、加载态）+ 分组 + 标签 + 品牌（`brands` / `activeBrand` / `brandsError` / `skuRevision`）+ 分类位置候选（`categories` / `locations`） | 加前端状态 |
+| `data/options.ts` | 单位候选、品牌分类、快速日期、`dateStr()` / `daysLeft()` / `expireProgress()`；物品页和商品页共用。**分类和位置不在这里**，走 `/api/options` | 加一个常用单位或日期快捷项 |
+| `api/client.ts` | 类型化 fetch：4xx 不重试、5xx 重试 3 次、统一 `ApiError` | 加认证头、改重试策略 |
+| `types/index.ts` | 前后端共享的数据结构（手写） | 改字段时必须同步 |
+| `style.css` | 全局 CSS 变量 + 通用类，跟随系统深浅色 | 改主题、加通用类 |
+| `vite.config.ts` | PWA 配置、`/api` 代理、`@` 别名 | 改代理地址、PWA 图标 |
+
+---
+
+## 一次请求怎么走
+
+**读**（打开清单页）：
+
+```
+HomeView.vue
+  └─ store.fetchItems()
+       └─ api.get('/api/items?filter=active')
+            └─ routes.list_items()            ← 只解析参数
+                 └─ service.list_items()      ← 校验 + 算"今天"和"临期边界"
+                      └─ repository.list_items()  ← 拼 SQL
+                           └─ db.connect()    ← WAL + 锁
+                                └─ SQLite
+```
+
+**写**（新建一条）比上面多一步：
+
+```
+routes.create_item()
+  ├─ service.create_item()        ← 校验、补默认值、写库
+  └─ _queue_push()                ← 异步任务，不阻塞响应
+       └─ ha_bridge.push_states() → POST 到 HA 的 4 个传感器
+```
+
+这条链路决定了改代码时的判断标准：**业务规则只该出现在 `service.py`**，控制器里出现业务 if/else，基本就是放错地方了。
+
+### 请求层的三个约定
+
+都在 `frontend/src/api/client.ts` 和 `stores/items.ts` 里，加接口时不需要重新想：
+
+- **只有读请求重试**。GET 重发几次结果一样，但 POST 重发可能真的多建一条——网关 504 时服务端其实已经写进去了。所以 `SAFE_TO_RETRY` 之外的动词 `maxRetries` 直接归零，宁可让用户看到「网络错误」重点一下。
+- **并发去重**。分组 / 标签 / 品牌 / 候选四个接口在 App 和页面挂载时会被同时要两次（父子组件 `onMounted` 都在同一帧），store 里各留一个 in-flight Promise，第二个调用直接复用。首屏请求数因此从 8 个降到 6 个。
+- **只认最新响应**。清单、商品库、统计报表都带请求序号（`itemsSeq` / `loadSeq` / `reportSeq`），慢网络下先发的请求后到会被丢掉，不会把新筛选的结果盖回旧数据。
+
+### 后端中间件的顺序不能随便换
+
+`app.py` 里是 `access_log → cors → error → cache → handler`（**列表第一个在最外层**）。错误翻译必须在访问日志里面：它在内层把异常变成 4xx JSON，日志才拿得到真实状态码；反过来的话所有 400/404 都会被记成 500，看日志会误以为后端在崩。CORS 放在错误翻译外面，是为了让错误响应也带 `Access-Control-*` 头。
+
+静态资源分两档缓存：`/assets/*` 一年 immutable（文件名带内容哈希），`/media/*` 一小时（同名图会被覆盖），`index.html` 一律 `no-cache`（它写死了当前构建的 JS 哈希名，缓存住就指向旧文件）。
+
+---
+
+## 商品码与库存怎么算
+
+扫码流程没有走"识别真实商品"那条路（包装条码覆盖面太差：国产 69 码在 Open Food Facts 上基本查不到，国内编码中心的数据要按次付费）。现在的做法是**自己发码**：
+
+**两个概念，两张表**
+
+| | 是什么 | 例子 |
+|---|---|---|
+| 商品档案 `skus` | 手填的资料模板，长期复用，带一个专属码 | 「全脂牛奶」，单位盒，保质期 7 天，码 `MILK-01` |
+| 物品 / 批次 `items` | 一次入库产生的一条实物记录，有到期日，会吃掉会扔掉 | 12-08 到期的 2 盒牛奶 |
+
+**码的规则**：默认自动生成 `GQ-XXXX`（4 位，字符集去掉 `0/O/1/I/L`，口头念、手抄都不会错），也可以自己指定成 `MILK-01` 这种好记的。长度 2~16，只允许字母、数字、短横线，全局唯一。
+
+**入库（+1）**：按商品档案新建一条 `items`，`expire_on = 今天 + shelf_life_days`（档案里填 0 就不算，留空）。请求里带了 `expire_on` 就以请求为准（包装上印的日期更准）。
+
+**出库（−1）**：按**先到期先出**扣——有日期的按日期升序、没日期的沉底，逐条扣数量，扣光的那条改成 `used`（吃掉）或 `tossed`（扔掉）。库存不够直接 400，不会静默扣成负数。
+
+**为什么要两张表**：改商品档案（比如把保质期从 7 天改成 10 天）不能影响已经入库的历史批次，否则昨天的牛奶今天就变日期了。档案是模板，批次是快照。
+
+**打印**：`GET /api/skus/{id}/qr.svg` 出的是矢量 SVG，`<img>` 直接放或丢进 A4 排版都清晰。二维码内容是纯码字符串，不是 URL——改成 URL 需要外网可达的固定域名，等有子域名了再考虑。
+
+---
+
+## 分组、标签、品牌：三个维度，别混着用
+
+侧栏分三段，看着像重复，其实管的是三样东西：
+
+| | 分组 `groups` | 标签 `tags` | 品牌 `brands` |
+|---|---|---|---|
+| 挂在谁身上 | 物品批次 `items` | 商品档案 `skus` | 商品档案 `skus` |
+| 关系 | 归属，**一个只能一个组**（`group_id` 单值） | 描述，**一个可挂多个**（`sku_tags` 多对多） | 归属，**一个只能一个品牌**（`brand_id` 单值） |
+| 自己还有层级吗 | 没有 | 没有 | **有**：品牌按 `category` 归拢（乳品 / 零食 / 日化…） |
+| 计数含义 | 组内**在库**数量（`status='active'`） | 挂这个标签的**档案数**，不看库存 | 属于这个品牌的**档案数** |
+| 侧栏点它 | 回首页清单，按组筛 | 进商品库，按标签筛 | 进商品库，按品牌筛 |
+| 能做什么 | 新建、改名、删（组内物品转未分组） | 新建、改名、删（只解绑，商品不删） | 在商品档案里新建；改分类走接口（商品变无品牌，商品不删） |
+
+**标签和品牌为什么互斥**：两者都筛商品库，同时生效就是求交集，通常直接空列表。所以点标签会清掉品牌、点品牌会清掉标签，URL 上永远只有 `?tag=` 或 `?brand=` 其中一个。
+
+**品牌为什么不直接存商品上**：同一品牌会被十几个商品用到，改名、改分类要能一处改完全生效；侧栏还要按品牌分类归拢。存成文本字段这两件事都做不到。
+
+**为什么标签不进 `items`**：标签描述的是「这个牌子/这款东西是什么」，同一款商品的所有批次都该一样。挂在批次上，每进一次货就要重打一遍标签。
+
+**存储方式**：`tags` 存名字，`sku_tags` 存关联。商品行上的 `tags` 是列表接口用 `tag_map()` 一次查出来附上的（不是 N+1），改名只改 `tags.name`，商品侧自动跟着变。
+
+**录入时可以直接敲新标签**：`_resolve_tag_ids()` 会在 `sku_tags` 里找不到对应名字时顺手建一个，所以不用先去侧栏建标签再回来选。
+
+**首页也能看到标签**：`list_items()` 会把每条物品关联商品的标签一起带出来（同一份 `tag_map()`），所以清单卡片上能显示「早餐」这类描述。手工散装录入的 `sku_id = 0`，没有商品档案也就没有标签，这是刻意的——标签属于档案，不属于某一袋东西。
+
+**批量打标签**：商品库点「选择」进多选，底部「加标签 / 移除标签」一次处理一批。接口是 `POST /api/tags/{id}/skus`，返回的 `affected` 是**实际变化**条数（已经挂过该标签的商品不算）。
+
+---
+
+## 添加功能该去什么地方
+
+### 场景 1：加一个数据字段（以「价格 cost」为例）
+
+按顺序改六处，少一处就会出错：
+
+1. `backend/db.py` — `SCHEMA` 里加一列：`cost REAL NOT NULL DEFAULT 0,`
+2. `backend/repository.py` — `COLUMNS` 加 `"cost"`，并在 `insert_item()`、`replace_all()` 的 INSERT 字段列表里补上
+3. `backend/service.py` — `_clean()` 里加类型校验（照 `qty` 那段抄）
+4. `frontend/src/types/index.ts` — `Item` 接口加 `cost: number`
+5. 前端表单/列表 — `views/ItemEditView.vue` 里改三处：`FormState` 接口 + `form` 初值、`loadItem()` 的 `Object.assign`、`save()` 的 `payload`；列表再按需要展示
+6. `backend/db.py` 的 `_MIGRATIONS` 加一行 `("items", "cost", "REAL NOT NULL DEFAULT 0")` —— 启动时自动 `ALTER TABLE` 补列，老数据保住。只有改类型、删列才需要删库重建
+
+> 为什么第 2 步的 `COLUMNS` 这么关键：`_clean()` 遍历它做校验、`update_item()` 用它拼 SET 子句。漏了它，字段能插进去但改不动。
+
+### 场景 2：加一个接口
+
+| 步骤 | 文件 |
+|---|---|
+| 1. 写业务函数 | `service.py`，签名 `def xxx(cfg, ...) -> dict` |
+| 2. 写 handler | `routes.py`，`async def xxx(request)`，解析 → 调 service → `web.json_response` |
+| 3. 挂路由 | `routes.py` 底部 `register()` 加一行 |
+| 4. 前端调用 | `api/client.ts` 加方法，或页面里直接 `api.get/post` |
+
+### 场景 3：加一个页面
+
+1. 建 `frontend/src/views/XxxView.vue`
+2. `router/index.ts` 加一条路由（用 `() => import(...)` 懒加载）
+3. 需要底部入口就去 `components/TabBar.vue` 的 `tabs` 加一项（SVG 用 24×24 描边路径）
+4. 如果是全屏表单类页面（不要底部导航），路由 `meta` 加 `hideTab: true`，`App.vue` 会自动隐藏 TabBar
+
+### 场景 4：加一种筛选
+
+- 前端：`HomeView.vue` 的 `tabs` 数组加一项
+- 后端：`service.list_items()` 的白名单加 key，`repository.list_items()` 加 elif 分支拼条件
+
+### 场景 5：加一个 HA 传感器
+
+- `ha_bridge.py` 的 `entities` 字典加一条 `sensor.expiry_xxx`
+- 如果状态值是新的统计量，先在 `service.build_stats()` 里算出来
+- 仪表盘上就能直接引用，不用重启 HA
+
+### 场景 6：加一个统计指标
+
+分两种情况，别混：
+
+**只要一个数字（首页四个格子 / HA 传感器用）**
+
+1. `repository.py` 加一个 `count_xxx(conn, ...)` 只读函数
+2. `service.build_stats()` 组装进返回字典
+3. `StatsView.vue` 顶部那四张卡读的是它
+4. 需要给 HA 用的话，`ha_bridge.py` 加实体
+
+**要画图（趋势 / 分布 / 排行）**
+
+1. 数据从 `stock_logs` 来：`repository.logs_between(conn, start, end)` 一次取够
+2. 在 `service.build_report()` 里聚合并返回新字段（时间窗、分桶都在这里定）
+3. `StatsView.vue` 按现有 `section-card` 的结构加一块
+4. 时间窗只认 `service.REPORT_DAYS` 里的值，加窗口记得同步前端 `ranges`
+
+`build_stats` 和 `build_report` 刻意分成两个接口：前者被 HA 传感器轮询，形状不能随便动；后者是画图用的，字段可以随图改。
+
+### 场景 7：改过期/临期口径
+
+- 「今天」只从 `service.today_str()` 取，别在别处写 `datetime.now()`
+- 临期窗口：`service.soon_until(today, cfg.soon_days)`
+- SQL 条件在 `repository.list_items()` 的 `expired` / `soon` 分支
+
+### 场景 8：加登录 / 家庭共享
+
+- 后端：在 `app.py` 的 `middlewares` 列表最前面加认证中间件；用户身份可从 HA 的 `X-Remote-User-Id` 头取，或自己发 PIN
+- 数据层：`db.py` 的表加 `owner TEXT`，`service.list_items()` 按 owner 过滤
+- 前端：`api/client.ts` 统一往 headers 塞令牌，401 时跳登录页
+- 实时刷新：aiohttp 的 `StreamResponse` 做 SSE，前端用 `EventSource`（还没实现）
+
+### 场景 9：给商品档案加字段（以「最低库存 min_stock」为例）
+
+商品走的是另一套白名单，顺序和物品那条线平行：
+
+1. `backend/db.py` — `skus` 建表语句加 `min_stock INTEGER NOT NULL DEFAULT 0,`
+2. `backend/db.py` — 老库补列：`_MIGRATIONS` 加 `("skus", "min_stock", "INTEGER NOT NULL DEFAULT 0")`
+3. `backend/repository.py` — `SKU_COLUMNS` 加 `"min_stock"`，同步改 `insert_sku()` 与 `update_sku()` 的字段拼接
+4. `backend/service.py` — `_clean_sku()` 加整数分支（照 `shelf_life_days` 抄）
+5. `frontend/src/types/index.ts` — `Sku` 加 `min_stock: number`
+6. `frontend/src/views/SkuEditView.vue` — `FormState` + `form` 初值、`load()` 的 `Object.assign`、`save()` 的 `payload`
+7. 要用起来（比如库存低于它显示红字）就在 `SkuListView.vue` / `ScanView.vue` 里判断
+
+### 场景 10：改分组功能
+
+侧栏的所有交互在 `components/SideBar.vue`，数据在 `stores/items.ts` 的 `groups` / `activeGroup`：
+
+| 想做什么 | 改哪里 |
+|---|---|
+| 加一种固定入口（如「临期」快捷分组） | SideBar 里照「未分组」加一个 `pick(GroupKey)`，`GroupKey` 目前是 `number \| 'none' \| null` |
+| 分组排序 / 拖动 | `groups.sort` 字段已存在；补一个 `PATCH /api/groups/{id}` 带 sort，或新增 `/api/groups/reorder` |
+| 改删除行为（如禁止删除有物品的组） | `service.delete_group()`，现在是「物品转未分组」 |
+| 按分组统计 | `repository.list_groups()` 的 count 子查询，或 `service.build_stats()` 加一个维度 |
+
+> 注意：`activeGroup` 被删掉后 `fetchGroups()` 会自动回落到「全部」。删组的代码里**必须先刷 groups 再刷 items**，否则列表还用着已删除的 group id，查出来是空的。
+
+### 场景 11：改商品码规则或库存策略
+
+| 想做什么 | 改哪里 |
+|---|---|
+| 改自动生成码的前缀/长度 | `service.py` 的 `CODE_PREFIX` / `CODE_ALPHABET` / `_new_code()` |
+| 放宽码的字符限制 | `service.py` 的 `SKU_CODE_RE`（前端 `SkuEditView.validate()` 要同步改） |
+| 出库改成"后到期先出"或按指定批次扣 | `repository.sku_batches()` 的 ORDER BY；按批次扣则在 `service.adjust_stock()` 里接一个 `batch_id` |
+| 出库时记一条流水（可统计消耗） | 新建 `movements` 表 + `repository.insert_movement()`，在 `adjust_stock()` 两个分支里各写一条 |
+| 入库默认数量改成 1 箱 | `adjust_stock()` 的 `qty` 默认值，或商品档案加一个 `default_qty` 字段 |
+| 扫码后直接出库不确认 | `ScanView.vue` 的 `handleCode()` 里拿到 `sku` 后直接调 `adjust(-1)` |
+
+> 商品档案和物品的字段是两套：`repository.SKU_COLUMNS` 管商品，`repository.COLUMNS` 管物品。给商品加字段时顺序是 `db.SCHEMA` → `SKU_COLUMNS` → `insert_sku()/update_sku()` 的 SET/INSERT → `service._clean_sku()` → `types/index.ts` 的 `Sku`。
+
+### 场景 12：真要去接外部条码库
+
+`service.lookup()` 现在只查本地历史，保留着但新流程不再依赖。真要接，在这里加外部兜底，注意三件事：3 秒超时（外部挂了不能拖垮扫码）、结果落本地表避免重复计费、限速（Open Food Facts 100 次/分，免费无 key 但国产码命中率极低）。
+
+### 场景 13：改标签的行为
+
+| 想做什么 | 改哪里 |
+|---|---|
+| 改数量上限 / 标签名长度 | `service.py` 的 `MAX_SKU_TAGS` / `MAX_TAG_NAME_LEN`（前端 `SkuEditView` 的 `MAX_TAGS` 同步） |
+| 标签改成必须从已有里选，不能现敲 | `service._resolve_tag_ids()` 改成「找不到就 400」，前端去掉 `.tag-input` |
+| 标签也能打在物品批次上 | 新建 `item_tags` 关联表 + `repository.item_tag_map()`，在 `_clean()` 里接 `tags`，与 `sku_tags` 互不干扰 |
+| 侧栏标签段只显示有商品的 | `repository.list_tags()` 的 SQL 加 `WHERE (SELECT COUNT(*) ...) > 0` |
+| 点标签时按「标签 + 关键词」联合筛 | 后端已支持（`tag` 和 `q` 可同时传），前端 `SkuListView.load()` 里两个参数都带上即可 |
+
+> 标签和分组的字段完全是两套：标签在 `tags` / `sku_tags`，不进 `items` 也不进 `skus` 的列。所以加标签功能**不需要**动 `COLUMNS` / `SKU_COLUMNS`。
+
+### 场景 14：加一种批量操作（以「批量改存放位置」为例）
+
+前端照 `SkuListView.vue` 里现成的多选来做：
+
+1. `selecting` / `selected` 已经在了，底部 `.bulk-bar` 加一个按钮；
+2. 点按钮时把 `selected` 发给后端，成功后 `await load()` 并把 `selected = []`；
+3. 提示条用 `showFlash()`，不要用 `alert`（预览面板/iframe 里会被拦）。
+
+后端照 `service.tag_skus()` 写：先 `repository.existing_sku_ids()` 过滤掉已删除的 id，再批量 UPDATE，**返回实际影响条数**而不是传入条数——否则界面会提示「改了 5 个」，其实只有 2 个真的变了。路由挂在 `/api/skus/bulk-xxx` 这种路径下，避免和 `/api/skus/{sku_id}` 的整数转换打架。
+
+### 场景 15：改打印排版
+
+`PrintView.vue` 只管选商品和排 DOM，真正的版式在 `style.css` 末尾：
+
+| 想做什么 | 改哪里 |
+|---|---|
+| 一页几列 | `@media print` 里 `.sheet { grid-template-columns: repeat(3, 1fr) }` |
+| 纸型 / 页边距 | `@page { size: A4; margin: 8mm }` |
+| 二维码大小 | `.label-qr { width: 18mm }`（屏幕预览的那份在 `@media (min-width: 640px)` 外面） |
+| 贴纸改标签机纸（如 50×30mm） | `@page { size: 50mm 30mm }`，`.sheet` 改成 1 列，`.label` 去掉虚线框 |
+
+二维码必须始终白底（`.label-qr { background: #fff }`）：SVG 是黑色模块 + 透明底，深色模式下不铺白就消失了。打印时 `body` 也要强制白底，否则暗色主题会把整张纸染黑。
+
+---
+
+## API 一览
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/items?filter=&q=&group=` | filter: active / soon / expired / used / tossed；group: all / none / 分组 id；每条带 `tags`（从关联商品档案借来的，手工散装录入为 `[]`） |
+| GET | `/api/items/{id}` | 单条详情，编辑页回填用；不存在返回 404 |
+| POST | `/api/items` | 新建，201 + 完整记录 |
+| PUT / PATCH | `/api/items/{id}` | 部分更新（两者共用同一 handler） |
+| DELETE | `/api/items/{id}` | 删到回收站，返回 `{deleted, trash_id, name}`；前端拿 `trash_id` 做 5 秒撤销 |
+| POST | `/api/items/{id}/out` | 快捷出库：直接扣**这条批次**（不是按商品 FEFO），body `{qty: 1, reason: "used"\|"tossed"}`，返回 `{item, log_id, qty, reason}` |
+| POST | `/api/logs/{log_id}/undo` | 撤销快捷出库：数量加回、状态改回在库、删掉那笔流水。重复撤销 404，批次已删则 409 |
+| GET | `/api/trash` | 回收站列表 `{items: [{trash_id, name, qty, unit, category, expire_on, deleted_at, days_left}]}`，后删的在前，最多 50 条 |
+| POST | `/api/trash/{trash_id}/restore` | 撤销删除，返回 `{id, name}`。原 id 被占用时换新 id。回收站保留 7 天，启动时清过期的 |
+| GET | `/api/groups` | `{groups: [{id,name,sort,count}], ungrouped}`，count 为该组在库数 |
+| POST | `/api/groups` | 新建分组，重名返回 400 |
+| PATCH | `/api/groups/{id}` | 重命名 |
+| DELETE | `/api/groups/{id}` | 删分组，组内物品转为未分组，返回 `{deleted, moved}` |
+| GET | `/api/stats` | total / soon / expired / next / next_name / next_expire_on（HA 传感器共用这份） |
+| GET | `/api/stats/report?days=30` | 统计页图表：`summary`（本期出库/丢弃/入库/笔数/环比）、`trend`（按天或按周，>31 天自动切周）、`by_group` / `by_category` / `top`、`stock`（在库按分组/品类构成）。days 只认 7 / 30 / 90 |
+| GET | `/api/skus?q=&tag=&brand=` | 商品库列表，带 `stock` / `batches` / `next_expire_on` / `next_start_on` / `tags` / `brand` / `image`；`tag` / `brand` 传 id 分别按标签、品牌筛；关键词也搜品牌名 |
+| POST | `/api/skus` | 新建商品档案，201；不传 `code` 自动生成 `GQ-XXXX`；`tags` 里的新名字会自动建标签 |
+| GET | `/api/skus/{id}` | 商品详情 + `items`（在库批次，先到期先出顺序）+ `tags` |
+| PUT / PATCH | `/api/skus/{id}` | 部分更新；改码时校验唯一；**带了 `tags` 才动标签**（整份替换） |
+| DELETE | `/api/skus/{id}` | 有在库数量返回 400；成功后返回 `{deleted, detached}`，并清掉它的标签关联 |
+| GET | `/api/skus/code/{code}` | **扫码定位**，按码取商品 + 批次；不存在 404 |
+| POST | `/api/skus/{id}/stock` | 入库/出库：`{delta: 1 \| -1, qty, expire_on?, reason?}` |
+| GET | `/api/skus/{id}/qr.svg` | 商品码二维码（`image/svg+xml`，缓存 1 天） |
+| GET | `/api/tags` | `{tags: [{id,name,sort,count}], total}`；count 是挂这个标签的商品数，total 是商品总数 |
+| POST | `/api/tags` | 新建标签，重名直接返回已有的那个（不报错） |
+| PATCH | `/api/tags/{id}` | 重命名；商品上的标签名是 join 出来的，自动跟着变 |
+| DELETE | `/api/tags/{id}` | 只解除关联，商品不删；返回 `{deleted, unlinked}` |
+| POST | `/api/tags/{id}/skus` | **批量打标签**：`{sku_ids: [...], action: "add" \| "remove"}`；返回 `{tag_id, action, affected, count}`，`affected` 是实际变化条数（已挂过的不算） |
+| GET | `/api/brands` | `{brands: [{id,name,category,sort,count}], total}`；按品牌分类排序，未分类沉底 |
+| POST | `/api/brands` | 新建品牌 `{name, category}`；重名返回已有的那个（顺手补分类），不报错 |
+| PATCH | `/api/brands/{id}` | 改名 / 改分类；商品上存的是 id，改完所有商品自动跟着变 |
+| DELETE | `/api/brands/{id}` | 商品变「无品牌」，商品不删；返回 `{deleted, detached}` |
+| GET | `/api/options` | 分类 / 位置候选：`{categories: [{id,kind,name,sort,count}], locations: [...]}`，`count` = 被多少条 items+skus 引用 |
+| POST | `/api/options` | 新建候选 `{kind: 'category'\|'location', name}`；重名返回已有的那条 |
+| PATCH | `/api/options/{id}` | 改名。**会连带 UPDATE items / skus 上同名文本**，返回 `changed` = 一起改掉的记录数 |
+| DELETE | `/api/options/{id}` | 删候选；还有记录在用时 409，不会把记录上的分类抹掉 |
+| POST | `/api/media` | **上传主图**：请求体直接是图片字节，`Content-Type` 限 `image/jpeg\|png\|webp`，≤5MB；返回 `{path, bytes}`，path 写进 `skus.image` |
+| DELETE | `/api/media/{name}` | 删图（换图 / 删商品时由后端自动调用，前端一般不用管） |
+| GET | `/api/lookup?barcode=` | 先查本地历史（旧流程保留，新界面不再依赖） |
+| GET | `/api/export` | 全量 JSON 下载（version 6），含 `items` / `skus` / `brands` / `tags` / `sku_tags` / `options` / `logs`，前五张表保留原 id（**图片文件不在 JSON 里**，只带 `skus.image` 路径） |
+| POST | `/api/import` | 全量替换；旧格式（只有 items）导入时保留商品库，返回 `catalog: "kept"`。备份里没有 `logs` 键则清空流水（库存已换了一套，旧流水留着统计会自相矛盾）。**导入前自动整库快照**到 `data/backup/auto-*.db`（保留 5 份），文件名在返回的 `backup` 里 |
+| GET | `/health` `/ready` | 存活 / 就绪（HA watchdog 打 /health） |
+
+错误统一返回 `{"error": "可读文案"}`，状态码语义正常（400 / 404 / 500）。
+
+---
+
+## 数据模型
+
+```sql
+items(
+  id, name, barcode, category, qty, unit, location,
+  sku_id,             -- 关联的商品档案，0 = 手工散装录入
+  group_id,           -- 所属分组，0 = 未分组（不设外键，删组时手动归零）
+  expire_on,          -- YYYY-MM-DD，空 = 未标日期
+  produced_on,        -- YYYY-MM-DD，生产日期，空 = 不知道（进度条退回用入库日）
+  note,
+  status,             -- active | used | tossed
+  created_at, updated_at
+)
+
+groups(
+  id, name,           -- 名称唯一
+  sort,               -- 排序，越小越靠前
+  created_at
+)
+
+skus(
+  id, code,           -- 商品码，唯一；扫码 +1/-1 都认它
+  name, category, unit, location, group_id,
+  brand_id,           -- 所属品牌，0 = 无品牌（单值，跟 tags 的多对多不同）
+  image,              -- 主图路径 /media/xxxx.jpg，空 = 没图。字节在磁盘不在这里
+  shelf_life_days,    -- 入库时按这个天数自动算到期日，0 = 不算
+  note, created_at, updated_at
+)
+
+brands(
+  id, name,           -- 品牌名唯一，如「伊利」
+  category,           -- 品牌分类，如「乳品」。侧栏按它给品牌归组
+  sort, created_at
+)
+
+meta(                 -- 杂项键值。options_seed 标记默认候选已种过（有它才不会把删掉的默认项重启补回来）
+  key, value
+)
+
+trash(                -- 回收站：删除的条目先整行 JSON 存这儿，撤销时原样插回
+  id, payload, name, deleted_at   -- 7 天后启动时清掉
+)
+
+options(
+  id,
+  kind,               -- category | location。items/skus 上仍存文本，这张表只管候选
+  name,               -- 候选名，如「乳制品」「冰箱冷藏」。(kind, name) 唯一
+  sort, created_at
+)
+
+tags(
+  id, name,           -- 名称唯一，如「早餐」「减脂」
+  sort, created_at
+)
+
+sku_tags(             -- 多对多，商品挂标签。复合主键天然去重
+  sku_id, tag_id,
+  PRIMARY KEY (sku_id, tag_id)
+)
+
+stock_logs(           -- 库存流水：每次入库/出库一行，统计页的唯一数据源
+  id, sku_id, item_id,
+  name, category, group_id,  -- 变化当时的快照：换分组不会追认到新分组头上
+  qty,                 -- 正数入库、负数出库
+  unit, reason,        -- reason: in | used | tossed
+  day,                 -- YYYY-MM-DD，按天分组用，避免每次 substr() 扫全表
+  created_at
+)
+```
+
+**商品图片为什么不进数据库**：一张图几百 KB，塞进 SQLite 之后每次查商品都会带着它，备份 JSON 也会被撑爆。所以拆成两半——路径写 `skus.image`，字节落在**库文件旁边的 `data/media/`**。这个目录跟着 HA 的 `/data` 持久卷走，升级镜像不丢；换机器时如果只拷了 JSON 备份，图会显示成没图（路径还在、文件不在），要连 `data/media` 一起拷。
+
+**为什么要多一张流水表**：`items` 只存「现在还剩多少」，出库扣掉的量当场就被覆盖了，光靠它算不出「这周用了多少、扔了多少、在哪儿用掉的」。所以任何扣减库存的代码路径都必须走 `service._record()` 记一笔——漏一处，统计数字就会悄悄偏小。商品改名、换分组不影响历史流水（记的是快照），但删商品不会清流水（历史归历史）。
+
+**关键约定：`status` 只有三个值，"过期"不是状态，是算出来的。**
+
+否则每天要跑一遍 UPDATE，而且状态和日期两份口径迟早打架。要查"哪些过期了"，永远用 `expire_on < 今天` 现算。
+
+**到期进度条怎么算**：`(今天 − 起点) ÷ (到期日 − 起点)`。起点优先用 `produced_on`（生产日期），没填就退回入库日——包装上只印到期日的东西也能画出进度，只是不那么准。百分比不落库：它每天都在变，存下来第二天就是错的。颜色只看还剩几天（过期红 / ≤3 天橙 / 其余绿），和清单徽章同一套口径，所以逻辑只写在 `data/options.ts` 的 `expireProgress()` 里，三个页面共用。
+
+**分组为什么用 id 而不是名字**：改名只动 `groups` 一行，不必更新所有物品；删组也是 `UPDATE items SET group_id = 0`，物品数据不丢。
+
+**删除为什么先进回收站**：删条目是家里最容易误触的操作，物理删除没有回头路。现在删的是真行，但整行 JSON 先存进 `trash`，接口返回 `trash_id`，前端拿它做 5 秒撤销。没有给 `items` 加 `deleted_at` 做软删除，是因为那样 `list_items` / 统计 / 导出 / 库存计算全都要加过滤条件，漏一处就多出一条幽灵记录；回收站只有「删除」和「撤销」两个入口，不容易漏。
+
+**5 秒之后也能捡回来**：撤销条只是当场兜底，错过就没了。设置页的「回收站」会列出 7 天内删掉的条目（名字、数量、删除日期、还剩几天清理），点「恢复」原样插回——id 和创建时间都保留，流水里的 `item_id` 还对得上；原 id 被新数据占用时自动换新 id，内容不变。列表只返回认得出的字段，整行 payload 里的备注不外发。
+
+**数据自己会收拾的两件事**（启动时跑，失败只记日志）：回收站里超过 7 天的记录清掉；`data/media` 里没有任何商品引用、且超过 24 小时的图片删掉——图片是选中就上传落盘、保存才写进 `skus.image`，用户选了图又取消，文件就没人引用了。24 小时的门槛是留给「正在编辑、还没点保存」的那张。
+
+**备份文件长什么样**（`GET /api/export`）：
+
+```json
+{
+  "version": 6,
+  "exported_at": "2026-12-01T19:20:00",
+  "items":   [ ... ],          // 物品批次（含 produced_on 生产日期）
+  "skus":    [ ... ],          // 商品档案（含 brand_id / image 路径）
+  "brands":  [ ... ],          // 品牌档案（含分类）
+  "tags":    [ ... ],          // 标签
+  "sku_tags": [{"sku_id": 1, "tag_id": 3}],
+  "options": [{"id": 1, "kind": "category", "name": "乳制品", "sort": 1}],
+  "logs":    [ ... ]           // 库存流水，恢复后出库统计才不会空
+}
+```
+
+前五张表**保留原 id**：`items.sku_id`、`sku_tags`、`skus.brand_id` 都靠 id 关联，重新编号等于把关系撕断。导入是"先清空再写入"，所以沿用旧 id 不会撞主键。
+
+**图片不在备份里**：JSON 只带 `image` 路径。要完整搬家就连 `backend/data/media/`（加载项里是 `/data/media`）一起拷。
+
+旧备份（`version` 缺省、只有 `items`）照样能导，此时商品档案和标签**保持不动**——不然用户误点一次旧备份，辛苦填的商品就没了。`version ≤ 3` 的备份没有 `brands` 段，导入后商品全部变成「无品牌」；`version ≤ 4` 的没有 `produced_on`，导入后生产日期为空（进度条退回入库日）；`version ≤ 5` 的没有 `options`，导入后按记录里的值自动收编进字典。其余照常。
+
+**分类和位置为什么是「字典表 + 文本字段」**：`items` / `skus` 上存的仍然是文本（统计、导出、HA 传感器全按文本读，改成 id 是一次大迁移），`options` 表只管两件事——下拉里有哪些候选、改名时把同名文本一起改掉。启动时会自动把库里已有但不在候选里的值收编进来，所以老库升级后不会出现「选不到自己在用的分类」。手机上的表单用 `<select>` 而不是 `<input list>`：datalist 在 iOS Safari / 微信内置浏览器里大多不弹候选，看起来就像个改不动的输入框。
+
+---
+
+## 部署到 HA
+
+```bash
+cd frontend && npm run build          # 必须先出 dist
+cd .. && bash scripts/pack-addon.sh   # 生成 .build/addon
+```
+
+把 `.build/addon` 复制到 HA 的 `/addons/expiry_keeper_v2`，然后：
+
+1. 设置 → 加载项 → 加载项商店 → 右上角 ⋮ → **检查更新**
+2. 本地加载项出现「保质期管家」→ 安装 → 启动
+3. 反代把 `expiry.你的域名` 指到 `HA:8100`，用这个地址访问并「添加到主屏幕」
+
+加载项内会自动用 `SUPERVISOR_TOKEN` 访问 HA，不需要手填长期令牌；只有在 HA 之外单独运行时才需要配 `HA_URL` + `HA_TOKEN`。
+
+---
+
+## 移动端适配与本地预览
+
+### 在电脑上怎么看手机效果
+
+**方式一：DevTools 设备模拟（日常首选）**
+
+1. Chrome 打开 `http://127.0.0.1:5173`
+2. `F12` → 左上角「切换设备工具栏」（或 `Ctrl+Shift+M`）
+3. 顶部选 `iPhone 14 Pro` / `Pixel 7`，勾上「Show device frame」看真实边框
+
+好处：用的是 `localhost`，属于**安全上下文**，扫码功能可以直接调电脑摄像头，整条录入链路都能测。这是最快的验证方式，不用碰手机。
+
+**方式二：真机同局域网**
+
+`vite.config.ts` 里已配 `server.host: true`，dev server 监听 `0.0.0.0`，手机连同一个 Wi-Fi 直接开：
+
+```bash
+# 查本机局域网 IP
+powershell -c "(Get-NetIPAddress -AddressFamily IPv4).IPAddress"   # 或 ipconfig
+# 手机上访问 http://<那个IP>:5173
+```
+
+例如 `http://192.168.50.195:5173`。打不开的话按顺序查：Windows 防火墙是否放行 Node（首次启动会弹窗，选「允许专用网络」）→ 手机和电脑是否同一个网段 → 路由器是否开了 AP 隔离。
+
+**⚠️ 真机上扫码用不了**：手机通过 `http://192.168.x.x` 访问时不是安全上下文，`getUserMedia` 会被浏览器直接拒绝；自签 https 证书也没用（证书不受信任时 Safari/Chrome 同样不放行摄像头）。要真机测扫码，只能带一个受信任的 https 域名（Cloudflare Tunnel、ngrok，或 mkcert 自签 + 手机装根证书）。日常测扫码用方式一就够。
+
+### 交互上做过的取舍
+
+- **首页卡片快捷出库**：卡片右下角的「吃掉 1 / 吃完」直接扣这一条批次，不跳编辑页；扣完弹 5 秒撤销条，撤销会把数量加回去并把流水删掉。和商品页的 +1/−1 不同——那个按商品先到期先出，可能扣到别的批次；这个点哪张卡就扣哪条，手工散装也能用。「吃掉」是唯一的一键动作，「扔掉」还是进编辑页改状态，避免误触。
+- **未保存拦截**：录入 / 商品档案改到一半点返回、取消或刷新，会先弹「放弃未保存的修改？」。逻辑在 `composables/useUnsavedGuard.ts`：路由守卫 + `beforeunload` 双保险，快照用 JSON 比较。**加载完、保存成功、删除后必须调 `markClean()`**，否则保存完跳回列表也会被自己拦下来。只是打开编辑页、没改任何东西时不会弹。
+- **底部导航五个入口**：清单 / 商品库 / 扫码 / 统计 / 设置。商品库原来只能从首页右上角或侧栏进，手机上要两步；现在一步可达，扫码仍放在正中间。
+- **首页提醒胶囊**：有过期或临期时，标题下面出现「N 件已过期」「N 件快到期」，点一下直接切到对应筛选。数字取 `/api/stats`，拉失败整条不显示——首页主体是清单，不能因为提醒条挂了跟着报错。
+- **搜索防抖 300ms**：原来只有回车 / 点按钮才搜，输完没反应像卡住；现在停顿即搜，回车和按钮仍然立即触发。
+- **商品页加减库存不再整份回填**：`adjust()` 只重新拉库存和批次，不动表单。以前点 +1 会把正在改的名字、保质期一起冲成库里的旧值。
+- **新建商品时整份清空表单**：`/sku/1 → /sku/new` 复用同一个组件实例，以前只清了品牌和图片，名称、标签、保质期会跟着带过去。
+- **切筛选不闪白**：`loading` 只在首次加载时显示「加载中…」，之后切 tab / 搜索都保留旧列表、整体压暗到 55%（`.item-list.is-refreshing`）再原地换内容。半透明期间禁用点击，免得点到即将消失的卡片。
+- **导入后重拉侧栏**：导入是整表替换，分组、标签、品牌、分类候选全换了一批。不重拉的话侧栏还挂着旧分组名和旧计数，点进去是空列表。`confirmImport()` 成功后统一调四个 fetch + `touchSkus()`。
+
+### 适配现状
+
+| 项 | 状态 |
+|---|---|
+| 断点 | 主断点 `min-width: 640px`，**其余样式都是移动优先**，即基础样式就是手机布局 |
+| 侧栏 | <640px 是抽屉（左上角 ☰ 药丸 + 遮罩）；640–899 常驻但收窄（`--side-w: clamp(196px, 27vw, 240px)`）；≥900 常驻 260px |
+| 底部导航 | <640px 显示 TabBar；≥640 隐藏，改用侧栏底部那组六格入口 |
+| 侧栏滚动 | 分组/标签列表在 `.side-scroll` 里独立滚动，底部入口固定不动（`min-height: 0` 是关键） |
+| 横屏 | PWA 不锁方向；`orientation: landscape and (max-height: 520px)` 下收紧标题与留白、隐藏说明文字、把底部弹层改成居中卡片 |
+| 安全区 | `viewport-fit=cover` + 所有固定条都带 `env(safe-area-inset-bottom)` |
+| 字号 | **全部 rem**，根字号 `html { font-size: 100% }` 跟随系统设置；表单值 1.0625rem（17px），辅助文字 0.78125–0.8125rem。手机窄屏把侧栏输入框提到 1rem，避开 iOS 聚焦缩放 |
+| 触屏 | `-webkit-tap-highlight-color: transparent`、`touch-action: manipulation`、hover 只在 `(hover: hover)` 下生效 |
+| PWA | `display: standalone` + `orientation: any`，可「添加到主屏幕」 |
+
+### 视觉规范（iOS / Apple 风格）
+
+整套视觉只有 `frontend/src/style.css` 一个来源，改配色或间距改那里的变量即可。
+
+**层次**：页面底色 `--bg` → 卡片 `--surface` → 卡片内控件 `--fill`。不用描边区分，靠底色差 + `0.5px` 发丝分割线（`--separator`）。深色自动切到 `#000 / #1C1C1E / #2C2C2E`。
+
+**字号**：全部用 `rem`，根字号写 `100%`（等于浏览器默认 16px），**不要在 `html` 上写死 px** —— 那样用户调系统字体大小就不生效了。大标题 2rem（≥640px 时 34px ≈ 2.125rem）/ 700 / 负字距；行标题 1–1.0625rem / 600；表单值 1.0625rem；辅助信息 0.8125rem；说明文字 0.78125rem。打印样式是唯一例外（用 `pt`，纸张有自己的尺寸体系）。
+
+**圆角**：卡片 14px，控件 10–12px，胶囊/徽标 999px。
+
+**颜色**：主色 `--accent` = 系统蓝 `#007AFF`（深色 `#0A84FF`）；语义色 `--green / --orange / --red`。小字用 `--*-text`（加深），大数字用 `--*-strong`（中间档），纯系统色只用于填充块和图标。
+
+**现成组件**（直接用 class，别再手写一套）：
+
+| 结构 | 用法 |
+|---|---|
+| 页头 | `.page-head` > `.title` + `.subtitle`（可选 `.page-head-left` + `.back`） |
+| 分段控件 | `.segmented` > `.chip`，选中加 `.is-active` |
+| 胶囊 chips | `.chips` > `.chip`（快速日期这种次要选项） |
+| 标签 | `.tag-chip`（灰底）、`.tag-chip.is-on`（选中，强调色）、`.tag-chip-sm`（列表行里的小号）；可编辑的一组用 `.tag-picker` + `.tag-input` + `.tag-suggest` |
+| 分组列表 | `.item-list` > `li` > `.card.item`，行尾 `.chev` |
+| 表单 | `.form` > `.form-section`（`.form-section-title` + `.form-group`）> `.field` |
+| 设置项 | `.form-group` > `.list-link`（`.list-icon.icon-blue|green|orange` + `.list-label` + `.chev`） |
+| 底部固定条 | `.form-bar` / `.tabbar`，自带毛玻璃与安全区 |
+
+**一个容易踩的坑**：`.segmented .chip.is-active` 必须显式写 `color: var(--text)`。因为 `.chip.is-active`（蓝底白字，给胶囊用的）定义在后面，不覆盖的话浅色模式下就是白底白字，整段文字看不见。
+
+### 写新组件时要守的几条
+
+1. **别写固定 px 宽度**，用 `max-width` + `%`/`flex`；主内容列在 ≥640px 时被侧栏挤窄。改侧栏宽度只动 `--side-w`，底部操作条和悬浮按钮都读它。
+2. **输入框字号不低于 16px**（移动端）。低于 16px iOS 一聚焦就放大整页，且不会自动缩回。
+3. **hover 效果包进 `@media (hover: hover) and (pointer: fine)`**。否则触屏点完会保持高亮，看起来像"卡住了"。
+4. **一行放不下的文字用 `flex-wrap: wrap`**，别让 flex 把中文压到逐字换行（见 `已知坑`）。
+5. **触控目标 ≥ 40px**。图标可以小，但要用伪元素把热区撑开，参考 `.side-op::after`；横向相邻的按钮不要互相扩，会吃掉点击。
+6. **固定定位的条**（底栏、悬浮按钮）带 `env(safe-area-inset-bottom)`，否则 iPhone 会被小白条压住。
+
+### 还没做的
+
+- **物品级标签**：标签挂在商品档案上，首页条目显示的是「它关联的那个商品」的标签；手工散装录入（`sku_id = 0`）没有标签。真要给单件物品单独打标签，得加 `item_tags` 表和录入页的标签选择。
+- **打印只做了 A4 3 列**：50×30mm 这类标签机纸、以及整页起始位置的偏移还没做成可选项。要支持就在 `@media print` 里换一套 `@page` 和网格。
+- **设置页缺「载入示例数据 / 清空数据」**：现在清空只能导入一份空备份。
+- **HA 传感器没有分组/标签维度**：只有总数、临期、过期、最近到期。要按冷藏室/冷冻层分开推送，得在 `ha_bridge.py` 里按 group 再算一轮。
+- **HA 每日提醒未接线**：`notify_service` 配置项还没实现，设置页那行固定显示「未配置」。
+
+---
+
+## 已知坑
+
+| 现象 | 原因 / 处理 |
+|---|---|
+| 构建卡在拉镜像 | 这台 HA 连不上 Docker Hub，`Dockerfile` 已换 DaoCloud 源 |
+| 日期差一天 | 别用 `toISOString()`，统一 `date.today()` |
+| `database is locked` | 已用全局锁串行化；自己加新连接时也要走 `db.connect()` |
+| 扫码没反应 | 页面在 iframe 里摄像头被拒，必须用独立端口/子域名访问 |
+| 加载项不进侧边栏 | `ingress_panel` 默认 false，但这套设计本来就不靠 ingress |
+| 老库启动报 `no such column: group_id` | 建索引语句不能和建表放一起：`SCHEMA` 先跑（老表不会新增列），再 `_MIGRATIONS` 补列，最后才建依赖新列的索引（见 `_POST_MIGRATION_SQL`） |
+| 改表结构后报错 | 加列会自动迁移；改类型、删列仍需手动删 `backend/data/expiry.db` |
+| 侧栏点分组「没反应」 | 分组只作用于清单页。侧栏常驻在所有非表单页，所以 `pick()` 必须先判断 `route.path !== '/'` 再 `router.push('/')`，否则数据换了页面不动。新增全局导航项时留意这一点 |
+| 中文被逐字拆行（「乳制/品」「2026-11-/27」） | flex 容器没写 `flex-wrap` 时，子项会被压到最小内容宽度，文字只好一个字一行。给容器 `flex-wrap: wrap`、给子项 `white-space: nowrap`，见 `.item-meta` |
+| 手机上输入框一聚焦就整页放大 | 输入框字号 < 16px 触发 iOS Safari 自动缩放。窄屏统一提到 16px，桌面保持原字号 |
+| 新建商品后详情页没有二维码 / 库存是空的 | `/sku/new` 和 `/sku/:id` 共用同一个组件实例，`router.replace` 不会重跑 `onMounted`。要用 `watch(skuId, ..., { immediate: true })` 监听参数变化再去 `load()` |
+| 深色模式下二维码看不见 | SVG 二维码是黑色模块 + 透明底，铺在深色卡片上就没了。`.qr-img` 必须给 `background: #fff` 和一点内边距（兼作静区） |
+| 库存显示成 `2.0 件` | 后端 `qty` 是 REAL，JSON 里就是浮点。前端一律过 `fmtQty()`（整数不带小数点），别直接插值 |
+| 在商品库页点侧栏「全部」，分组高亮了但页面没变 | 分组只管清单、标签只管商品库。侧栏两段的高亮都带 `route.path` 判断，只有当前页面对应的那段会亮；新增导航项时别只判断状态不看路径 |
+| 商品列表里标签把一行挤成两行，右侧徽章歪掉 | 标签塞进 `.item-meta` 会和商品码、位置抢宽度。标签单独一行 `.item-tags`，`.item-meta` 只管码和位置 |
+| 多选模式下点一行就跳进详情页了 | 行本身是 `RouterLink`，它在冒泡阶段先判断 `defaultPrevented` 再导航。`@click` 里 `preventDefault()` 已经太晚，必须写 `@click.capture`，在捕获阶段拦下来 |
+| 多选模式下点标签，选中状态闪一下就没了 | 行上的捕获处理器和标签自己的点击处理器各 toggle 了一次。捕获里要放行 `.tag-chip`（`closest('.tag-chip')`），让它自己处理 |
+| 分组/标签多了以后，侧栏底部的「新建」跑出屏幕 | `.app-side` 整体滚动时，`margin-top: auto` 失效。把两段包进 `.side-scroll`（`flex: 1; min-height: 0; overflow-y: auto`），底部那组入口自然固定 |
+| 导入旧备份后商品档案全没了 | 旧备份只有 `items`，如果照「全量替换」执行就会清空 `skus`/`tags`。导入前判断 payload 里有没有 `skus`/`tags` 键，没有就保留商品库（返回 `catalog: "kept"`） |
+| 改了根字号，界面只有一部分变大 | 字号必须走 `rem`，且 `html` 上不能写死 px。圆角、间距仍用 px——那是版式，不该跟字号一起膨胀 |
+| `PATCH /api/skus/{id}` 把标签清空了 | 更新逻辑里 `tags` 是「传了才动、整份替换」。改别的字段时不要顺手带 `tags: []`；只提交改动字段最安全 |
+| 删标签后商品上的标签还在 | 前端 `store.tags` 是缓存。删/改名后要 `fetchTags()`，并 `store.touchSkus()` 让商品库页重载（`skuRevision` 就是干这个的） |
+| 侧栏底部导航被挤出视口 | 侧栏两段内容变长后，纵向排列的四个入口会掉到屏幕外。`.side-links` 在 ≥900px 改成横排一行图标 |
+| 统计页的出库趋势是空的，但明明用掉过东西 | 流水表是这次新加的，**加之前**的出库没有留痕（`items` 里只剩 0，扣掉的量早被覆盖了）。只能从现在开始记，导入带 `logs` 的备份可以带回来 |
+| 出库笔数比实际点按次数多 | 一次出库跨多个批次（先到期先出）时按批次各记一笔，这样分布才能算到各自的到期日上。要看「点了多少次」得另存一个操作日志 |
+| 商品图在列表里是破图 | 图片由后端 `/media` 托管，开发时 vite 必须把 `/media` 一起代理到 8100。只代理 `/api` 的话 `<img src="/media/x.jpg">` 会落到 vite 上 404 |
+| 选完图页面像卡住 / 上传 500 | 先 `input.value = ''` 再读 `File`，Chromium 会让底层文件引用失效（`ERR_BLOB_REFERENCED_FILE_UNAVAILABLE`）。必须先把字节读进内存（`await file.arrayBuffer()`）再清空 input |
+| iPhone 拍的 HEIC 传不上去 | 浏览器 `createImageBitmap` 解不了 HEIC，代码会提示换格式。相机设置里改成「兼容性最佳」，或直接截图 |
+| 单位下拉里冒出一个「XX（旧值）」 | 老数据的单位不在清单里（比如「公斤」），`select` 会额外渲染这一项兜住，别手动删——删了就等于悄悄改数据 |
+| 点标签筛选后品牌筛选没了 | 故意的：两者都筛商品库，同时生效等于求交集，通常直接空列表。URL 上永远只有 `?tag=` 或 `?brand=` 之一 |
+
+---
+
+## 编码约定
+
+- **控制器不写业务**：`routes.py` 里出现业务判断就是放错了，挪去 `service.py`
+- **业务层不碰 HTTP**：`service.py` 不 import `aiohttp`，方便以后补单测
+- **仓储层不抛业务错**：只回数据，404 由 service 决定
+- **所有写入过 `_clean()`**：不信任客户端，边界校验只有一处
+- **时间只用 `service.today_str()` / `now_str()`**
+- **密钥只进环境变量**：`.env` 已在 `.gitignore` 里，别写进代码或 README

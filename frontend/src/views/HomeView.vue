@@ -1,0 +1,358 @@
+<!--
+  清单页（首页）。
+  职责：筛选 tab、搜索框、条目列表；数据来自 stores/items.ts，这里只负责展示与触发动作。
+
+  【加一种筛选】tabs 数组加一项，同时后端 repository.list_items 加对应分支。
+  【加卡片操作】卡片整块是 RouterLink，跳到 /item/:id 编辑页；要加"一键吃掉"这类
+              快捷按钮的话，放在 RouterLink 外面（嵌套 a 里不能放 button）。
+  【录入入口】右下角悬浮 + 按钮，固定跳 /item/new。
+  【卡片长什么样】缩略图（借关联商品的主图，没有就首字占位）+ 名称/元信息/标签/到期徽章，
+                下面一条到期进度条，起点取生产日期，没填就用入库日。见 components/ExpireBar.vue。
+  【改剩余天数文案】dueText() / dueClass() 两个函数。
+-->
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
+import { useRouter } from 'vue-router'
+
+import { api } from '@/api/client'
+import { useItemsStore } from '@/stores/items'
+import type { FilterKey, Item, Stats } from '@/types'
+
+import ExpireBar from '@/components/ExpireBar.vue'
+
+const store = useItemsStore()
+const router = useRouter()
+const { items, filter, keyword, loading, error, itemsReady } = storeToRefs(store)
+
+/** 顶部提醒条的数字。拉失败就整条不显示，不能让首页跟着报错 */
+const stats = ref<Stats | null>(null)
+
+const tabs: { key: FilterKey; label: string }[] = [
+  { key: 'active', label: '在库' },
+  { key: 'soon', label: '临期' },
+  { key: 'expired', label: '过期' },
+  { key: 'used', label: '吃掉' },
+  { key: 'tossed', label: '扔掉' },
+]
+
+onMounted(() => {
+  void store.fetchItems()
+  // 侧栏计数会因新增/删除分组变化，进列表页时对齐一次
+  void store.fetchGroups()
+  // 卡片上的标签是从商品档案带出来的，点它要跳商品库，得先有标签表能换到 id
+  void store.fetchTags()
+  void loadStats()
+})
+
+async function loadStats() {
+  try {
+    stats.value = await api.get<Stats>('/api/stats')
+  } catch {
+    // 首页的主体是清单，提醒条只是加分项，静默失败
+    stats.value = null
+  }
+}
+
+/**
+ * 搜索框防抖。
+ *
+ * 原来只有按回车 / 点按钮才搜，输完半天没反应像卡住了；
+ * 每敲一个字就请求又太费。300ms 是「打字停顿」和「响应快」之间的折中。
+ */
+let searchTimer: number | null = null
+
+function runSearch() {
+  if (searchTimer !== null) {
+    window.clearTimeout(searchTimer)
+    searchTimer = null
+  }
+  void store.fetchItems()
+}
+
+watch(keyword, () => {
+  if (searchTimer !== null) window.clearTimeout(searchTimer)
+  searchTimer = window.setTimeout(runSearch, 300)
+})
+
+onBeforeUnmount(() => {
+  if (searchTimer !== null) window.clearTimeout(searchTimer)
+  stopOutTimer()
+  if (errorTimer !== null) window.clearTimeout(errorTimer)
+})
+
+// ---------------------------------------------------------------------------
+// 快捷出库
+// ---------------------------------------------------------------------------
+//
+// 卡片上直接扣 1，不打开编辑页。扣的是**这张卡对应的批次**，
+// 不是按商品先到期先出——用户点的是哪一条，哪一条就该变。
+// 取消统一走 5 秒撤销条：扣错了不用重新录一遍。
+
+const lastOut = ref<{ logId: number; text: string; left: number } | null>(null)
+const outBusy = ref(0)
+const actionError = ref('')
+let outTimer: number | null = null
+let errorTimer: number | null = null
+
+function stopOutTimer() {
+  if (outTimer !== null) {
+    window.clearInterval(outTimer)
+    outTimer = null
+  }
+}
+
+function showActionError(text: string) {
+  actionError.value = text
+  if (errorTimer !== null) window.clearTimeout(errorTimer)
+  errorTimer = window.setTimeout(() => {
+    actionError.value = ''
+    errorTimer = null
+  }, 3000)
+}
+
+async function quickOut(item: Item) {
+  if (outBusy.value) return
+  outBusy.value = item.id
+  try {
+    const res = await api.post<{ item: Item; log_id: number }>(
+      `/api/items/${item.id}/out`,
+      { qty: 1, reason: 'used' },
+    )
+    // 连点两次时上一笔就放弃撤销：只给最近一次后悔的机会，逻辑简单也不会撤销错
+    stopOutTimer()
+    lastOut.value = {
+      logId: res.log_id,
+      text: `已吃掉 1 ${item.unit || '件'}「${item.name}」`,
+      left: 5,
+    }
+    outTimer = window.setInterval(() => {
+      if (!lastOut.value) return
+      lastOut.value.left -= 1
+      if (lastOut.value.left <= 0) {
+        stopOutTimer()
+        lastOut.value = null
+      }
+    }, 1000)
+
+    await store.fetchItems()
+    void loadStats()
+  } catch (e) {
+    showActionError(e instanceof Error ? e.message : '出库失败')
+  } finally {
+    outBusy.value = 0
+  }
+}
+
+async function undoQuickOut() {
+  const pending = lastOut.value
+  if (!pending) return
+  // 先收起撤销条再发请求：连点两下不会撤两次，第二下拿不到 pending
+  lastOut.value = null
+  stopOutTimer()
+  try {
+    await api.post(`/api/logs/${pending.logId}/undo`)
+    await store.fetchItems()
+    void loadStats()
+  } catch (e) {
+    showActionError(e instanceof Error ? e.message : '撤销失败')
+  }
+}
+
+/**
+ * 标签是挂在商品档案上的，所以点卡片标签只能跳去商品库。
+ * 手工散装录入（sku_id = 0）没有标签，这里不会渲染。
+ */
+function openTag(name: string) {
+  const tag = store.tags.find((t) => t.name === name)
+  if (tag) void router.push({ path: '/skus', query: { tag: String(tag.id) } })
+}
+
+function daysLeft(expireOn: string): number | null {
+  if (!expireOn) return null
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const target = new Date(`${expireOn}T00:00:00`)
+  return Math.round((target.getTime() - today.getTime()) / 86_400_000)
+}
+
+function dueText(item: Item): string {
+  const days = daysLeft(item.expire_on)
+  if (days === null) return '未标日期'
+  if (days < 0) return `已过期 ${-days} 天`
+  if (days === 0) return '今天到期'
+  return `还剩 ${days} 天`
+}
+
+function dueClass(item: Item): string {
+  const days = daysLeft(item.expire_on)
+  if (days === null) return 'badge'
+  if (days < 0) return 'badge badge-danger'
+  if (days <= 3) return 'badge badge-warn'
+  return 'badge'
+}
+</script>
+
+<template>
+  <section>
+    <header class="page-head">
+      <div>
+        <h1 class="title">{{ store.activeGroupName || '保质期' }}</h1>
+        <p class="subtitle">共 {{ items.length }} 件</p>
+      </div>
+      <RouterLink class="head-link" to="/skus">商品库</RouterLink>
+    </header>
+
+    <!-- 过期 / 临期提醒：只在真有东西时出现，点一下直接切到对应筛选 -->
+    <div
+      v-if="stats && ((stats.expired && filter !== 'expired') || (stats.soon && filter !== 'soon'))"
+      class="alert-strip"
+    >
+      <button
+        v-if="stats.expired && filter !== 'expired'"
+        class="alert-chip alert-chip-danger"
+        type="button"
+        @click="store.setFilter('expired')"
+      >
+        <strong>{{ stats.expired }}</strong> 件已过期
+      </button>
+      <button
+        v-if="stats.soon && filter !== 'soon'"
+        class="alert-chip alert-chip-warn"
+        type="button"
+        @click="store.setFilter('soon')"
+      >
+        <strong>{{ stats.soon }}</strong> 件快到期
+      </button>
+    </div>
+
+    <div class="search">
+      <label class="search-field">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M16.5 16.5 21 21" />
+        </svg>
+        <input
+          v-model="keyword"
+          type="search"
+          placeholder="搜索"
+          aria-label="搜索名称、条码或位置"
+          @keyup.enter="runSearch"
+        />
+      </label>
+      <button class="btn btn-ghost" type="button" @click="runSearch">搜索</button>
+    </div>
+
+    <div class="segmented" role="tablist" aria-label="筛选">
+      <button
+        v-for="tab in tabs"
+        :key="tab.key"
+        type="button"
+        class="chip"
+        role="tab"
+        :aria-selected="filter === tab.key"
+        :class="{ 'is-active': filter === tab.key }"
+        @click="store.setFilter(tab.key)"
+      >
+        {{ tab.label }}
+      </button>
+    </div>
+
+    <p v-if="loading && !itemsReady" class="state">加载中…</p>
+    <p v-else-if="error" class="state state-error">{{ error }}</p>
+    <div v-else-if="items.length === 0" class="empty">
+      <div class="empty-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 8h12l-1 12H7L6 8Z" />
+          <path d="M9 8V6a3 3 0 0 1 6 0v2" />
+        </svg>
+      </div>
+      <p class="empty-title">{{ store.activeGroupName ? '这个分组还是空的' : '这里还没有东西' }}</p>
+      <p class="empty-hint">
+        点右下角的 <strong>+</strong> 录入第一件，或者
+        <RouterLink class="link" to="/scan">扫码</RouterLink> 试试
+      </p>
+    </div>
+
+    <ul v-else class="item-list" :class="{ 'is-refreshing': loading }">
+      <li v-for="item in items" :key="item.id">
+        <RouterLink :to="`/item/${item.id}`" class="card item item-card">
+          <div class="row-top">
+            <!-- 主图借关联商品的；手工散装条目没有商品档案，用首字占位，行高一致 -->
+            <img
+              v-if="item.image"
+              class="item-thumb item-thumb-lg"
+              :src="item.image"
+              :alt="`${item.name} 的图片`"
+              loading="lazy"
+            />
+            <span v-else class="item-thumb item-thumb-lg item-thumb-empty" aria-hidden="true">
+              {{ item.name.slice(0, 1) }}
+            </span>
+
+            <div class="item-main">
+              <p class="item-name">{{ item.name }}</p>
+              <p class="item-meta">
+                <span v-if="item.category">{{ item.category }}</span>
+                <span v-if="item.group_name">{{ item.group_name }}</span>
+                <span v-if="item.location">{{ item.location }}</span>
+                <span v-if="item.qty">{{ item.qty }} {{ item.unit }}</span>
+                <span v-if="item.expire_on">{{ item.expire_on }}</span>
+              </p>
+              <p v-if="item.tags.length" class="item-tags">
+                <span
+                  v-for="t in item.tags"
+                  :key="t"
+                  class="tag-chip tag-chip-sm"
+                  role="button"
+                  tabindex="0"
+                  :title="`在商品库里只看「${t}」`"
+                  @click.prevent.stop="openTag(t)"
+                  @keydown.enter.prevent.stop="openTag(t)"
+                >
+                  {{ t }}
+                </span>
+              </p>
+              <p class="item-badges">
+                <span :class="dueClass(item)">{{ dueText(item) }}</span>
+                <button
+                  v-if="item.status === 'active' && item.qty > 0"
+                  class="quick-out"
+                  type="button"
+                  :disabled="outBusy === item.id"
+                  :aria-label="`吃掉 1 ${item.unit || '件'} ${item.name}`"
+                  @click.prevent.stop="quickOut(item)"
+                >
+                  {{ outBusy === item.id ? '…' : item.qty > 1 ? '吃掉 1' : '吃完' }}
+                </button>
+              </p>
+            </div>
+
+            <span class="chev" aria-hidden="true" />
+          </div>
+
+          <!-- 有到期日才画进度条；起点用生产日期，没有就用入库日 -->
+          <ExpireBar
+            :start="item.produced_on || item.created_at.slice(0, 10)"
+            :expire="item.expire_on"
+          />
+        </RouterLink>
+      </li>
+    </ul>
+
+    <!-- 快捷出库的撤销条：压在底部导航上方，5 秒后自己消失 -->
+    <div v-if="lastOut" class="undo-bar undo-bar-quick" role="status" aria-live="polite">
+      <span class="undo-text">{{ lastOut.text }}</span>
+      <button class="undo-btn" type="button" @click="undoQuickOut">
+        撤销（{{ lastOut.left }}）
+      </button>
+    </div>
+    <div v-else-if="actionError" class="undo-bar undo-bar-quick undo-bar-error" role="status">
+      <span class="undo-text">{{ actionError }}</span>
+    </div>
+
+    <RouterLink v-if="!lastOut && !actionError" class="fab" to="/item/new" aria-label="录入新条目">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+    </RouterLink>
+  </section>
+</template>

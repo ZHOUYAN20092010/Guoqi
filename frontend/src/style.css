@@ -1,0 +1,3936 @@
+/* ============================================================
+   全局样式：Apple / iOS 设计语言
+
+   三条规则，改视觉时先看这里：
+   1. 颜色只用变量。浅色/深色共用一套变量名，靠 prefers-color-scheme 换值。
+   2. 层次靠「底色差 + 圆角 + 细分割线」，不靠边框和阴影堆叠。
+      页面底色 groupBackground → 卡片 surface → 卡片内控件用 fill。
+   3. 组件自己的样式写在各自 .vue 的 <style> 里（目前都集中在下面）。
+
+   常用变量：
+   --bg 页面底色 / --surface 卡片 / --fill 灰色填充（搜索框、分段轨道、次级按钮）
+   --separator 分割线 / --text 主文字 / --text-2 次要 / --text-3 占位符
+   --accent 系统蓝 / --green --orange --red 语义色
+   ============================================================ */
+
+:root {
+  color-scheme: light dark;
+
+  /* 常驻侧栏的宽度。平板档会调小，底部固定条和悬浮按钮都读它，
+     这样加断点时不用同时改三处坐标 */
+  --side-w: 260px;
+
+  --bg: #f2f2f7;
+  --surface: #ffffff;
+  --surface-2: #f2f2f7;
+
+  /* iOS 的 fill 系列：搜索框、分段控件轨道、次级按钮都用它 */
+  --fill: rgba(120, 120, 128, 0.12);
+  --fill-strong: rgba(120, 120, 128, 0.2);
+  --separator: rgba(60, 60, 67, 0.14);
+
+  --text: #000000;
+  --text-2: rgba(60, 60, 67, 0.6);
+  --text-3: rgba(60, 60, 67, 0.3);
+  --placeholder: rgba(60, 60, 67, 0.38);
+
+  --accent: #007aff;
+  --accent-soft: rgba(0, 122, 255, 0.12);
+  --accent-contrast: #ffffff;
+
+  --green: #34c759;
+  --orange: #ff9500;
+  --red: #ff3b30;
+  --green-text: #248a3d;
+  --orange-text: #a85400;
+  --red-text: #d70015;
+  /* 统计页大数字专用，介于系统色和文本色之间 */
+  --green-strong: #1f9d45;
+  --orange-strong: #e07d00;
+
+  --danger: var(--red);
+  --warn: var(--orange);
+
+  /* 图表配色：环形图按 --chart-1..6 循环取色。
+     两侧主题都要能看清，所以不写死 --accent 之类会随主题变的变量，
+     而是单独一套明暗各自调过的色 */
+  --chart-1: #007aff;
+  --chart-2: #ff9500;
+  --chart-3: #34c759;
+  --chart-4: #af52de;
+  --chart-5: #5ac8fa;
+  --chart-6: #ff2d55;
+
+  --radius-lg: 18px;
+  --radius: 14px;
+  --radius-sm: 10px;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 0 0 0.5px rgba(0, 0, 0, 0.03);
+  --shadow-float: 0 12px 28px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
+
+  --font:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Helvetica Neue',
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+
+  /* iOS 的缓动曲线，比 ease 更有"跟手"感 */
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --surface: #1c1c1e;
+    --surface-2: #2c2c2e;
+    --fill: rgba(120, 120, 128, 0.24);
+    --fill-strong: rgba(120, 120, 128, 0.36);
+    --separator: rgba(84, 84, 88, 0.6);
+
+    --text: #ffffff;
+    --text-2: rgba(235, 235, 245, 0.6);
+    --text-3: rgba(235, 235, 245, 0.3);
+    --placeholder: rgba(235, 235, 245, 0.34);
+
+    --accent: #0a84ff;
+    --accent-soft: rgba(10, 132, 255, 0.2);
+
+    --green: #30d158;
+    --orange: #ff9f0a;
+    --red: #ff453a;
+    --green-text: #30d158;
+    --orange-text: #ff9f0a;
+    --red-text: #ff6961;
+    --green-strong: #32d74b;
+    --orange-strong: #ff9f0a;
+
+    /* 深色下的图表色整体提亮一档，暗底上的纯 #007aff 会发闷 */
+    --chart-1: #0a84ff;
+    --chart-2: #ff9f0a;
+    --chart-3: #30d158;
+    --chart-4: #bf5af2;
+    --chart-5: #64d2ff;
+    --chart-6: #ff375f;
+
+    --shadow-card: none;
+    --shadow-float: 0 14px 30px rgba(0, 0, 0, 0.6);
+  }
+}
+
+* {
+  box-sizing: border-box;
+  /* 触屏优化：去掉点击瞬间的灰色高亮块；manipulation 取消双击缩放的 300ms 等待 */
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+/*
+  字号全部用 rem，根字号**不要写死 px**：
+  iOS「文字大小」、安卓「字体大小」、桌面浏览器改默认字号，都会改这个基准值。
+  写 100% 就是「跟随用户设置」，视觉上等于浏览器默认的 16px。
+*/
+html {
+  font-size: 100%;
+  /* 系统字号调到 200% 时别让长标题把横向撑出滚动条 */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 1rem;
+  line-height: 1.4;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* 浅色下给页面顶部一点极淡的光，避免大面积纯灰显得平 */
+@media (prefers-color-scheme: light) {
+  body {
+    background-image: radial-gradient(120% 60% at 50% 0%, #fbfbfd 0%, rgba(251, 251, 253, 0) 60%);
+    background-attachment: fixed;
+  }
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+::placeholder {
+  /* iOS 的 placeholderText 是 0.3 透明度，17px 下太淡，这里单独抬到 0.38 */
+  color: var(--placeholder);
+}
+
+/* 桌面滚动条轻量化，别抢视觉 */
+@media (hover: hover) and (pointer: fine) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--fill-strong) transparent;
+  }
+}
+
+/* ============================================================
+   布局外壳
+   ============================================================ */
+
+.app-shell {
+  display: flex;
+  min-height: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+/* 主内容列：侧栏在左侧，这里吃掉剩余宽度 */
+.app-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-main {
+  flex: 1;
+  padding: 16px 16px calc(88px + env(safe-area-inset-bottom));
+}
+
+/* 有悬浮按钮的页面（清单页）多留一段底部空白：
+   滚到底时最后一条不会被 + 按钮压住。:has 目前主流浏览器都支持 */
+.app-main:has(.fab) {
+  padding-bottom: calc(152px + env(safe-area-inset-bottom));
+}
+
+/* ============================================================
+   页头 / 标题
+   iOS 大标题：32~34px、负字距、行高收紧
+   ============================================================ */
+
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0 18px;
+}
+
+.title {
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.032em;
+}
+
+.subtitle {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  margin-top: 5px;
+}
+
+.page-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* 返回按钮：只留一个蓝色箭头，热区仍是 40px */
+.back {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-left: -10px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--accent);
+  font-size: 1.625rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s var(--ease);
+}
+
+.back:active {
+  background: var(--fill);
+}
+
+/* ============================================================
+   搜索框（iOS 搜索风格：灰底、圆角、放大镜）
+   ============================================================ */
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+/* 首页顶部的过期 / 临期提醒。两个胶囊并排，点一下切到对应筛选 */
+.alert-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -6px 0 12px;
+}
+
+.alert-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.alert-chip strong {
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.alert-chip-danger {
+  background: rgba(255, 59, 48, 0.12);
+  color: var(--red-text);
+}
+
+.alert-chip-warn {
+  background: rgba(255, 149, 0, 0.14);
+  color: var(--orange-text);
+}
+
+.alert-chip:active {
+  opacity: 0.65;
+}
+
+.search-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--fill);
+  color: var(--text-2);
+}
+
+.search-field svg {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.search-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 1rem;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* 去掉 Safari 给 type=search 自带的小叉和圆角 */
+.search-field input::-webkit-search-decoration,
+.search-field input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+/* 兼容旧的 .search input 写法（万一别处还在用） */
+.search > input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 10px;
+  background: var(--fill);
+  outline: none;
+}
+
+/* ============================================================
+   分段控件（iOS Segmented Control）
+   轨道是灰色 fill，选中项是一块白色滑块
+   ============================================================ */
+
+.segmented {
+  display: flex;
+  gap: 0;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--fill);
+}
+
+.segmented .chip {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 4px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.2s var(--ease),
+    box-shadow 0.2s var(--ease);
+}
+
+.segmented .chip.is-active {
+  /* 颜色必须写死：.chip.is-active（蓝底白字）在后面定义，
+     不覆盖的话浅色模式下就是白底白字，整段文字看不见 */
+  color: var(--text);
+  background: var(--surface);
+  box-shadow:
+    0 3px 8px rgba(0, 0, 0, 0.12),
+    0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  font-weight: 600;
+}
+
+@media (prefers-color-scheme: dark) {
+  .segmented .chip.is-active {
+    background: #636366;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.4);
+  }
+}
+
+/* ============================================================
+   胶囊 chips（快速日期这类"次要选项"，不是主筛选）
+   ============================================================ */
+
+.chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.chips::-webkit-scrollbar {
+  display: none;
+}
+
+.chip {
+  flex: 0 0 auto;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: none;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+
+.chip.is-active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.chip:active {
+  opacity: 0.65;
+}
+
+.chip-sm {
+  padding: 5px 11px;
+  font-size: 0.7812rem;
+}
+
+/* 快速日期要换行，不能沿用横向滚动 */
+.chips-wrap {
+  flex-wrap: wrap;
+  overflow: visible;
+  margin-top: 10px;
+}
+
+/* ============================================================
+   卡片 / 列表（iOS Inset Grouped List）
+   ============================================================ */
+
+.card {
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 16px;
+  box-shadow: var(--shadow-card);
+}
+
+.item-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
+/*
+ * 切筛选 / 搜索时的「原地刷新」。
+ *
+ * 以前 loading 直接把整块列表换成「加载中…」，一次点按白一下，
+ * 眼睛很难受。现在保留旧列表、整体压暗到 55%，数据到了就恢复。
+ * 顺手禁掉指针事件，避免在半透明状态下点到即将消失的卡片。
+ */
+.item-list.is-refreshing {
+  opacity: 0.55;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+/* 行与行之间只用一条发丝线，不用描边 */
+.item-list > li + li > .item {
+  border-top: 0.5px solid var(--separator);
+}
+
+.card.item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 58px;
+  padding: 11px 14px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transition: background 0.15s var(--ease);
+}
+
+.item:active {
+  background: var(--fill);
+}
+
+.item-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.item-name {
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-meta {
+  display: flex;
+  /* 窄屏放不下时整条换行；不加 wrap 的话 flex 会把每个 span 压到最小宽度，
+     于是「乳制品」被拆成「乳制/品」、日期被拆成「2026-11-/27」 */
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  margin-top: 3px;
+}
+
+/* 每个信息片段自己不许断行，换行交给上面那条 */
+.item-meta > span {
+  white-space: nowrap;
+}
+
+/* 手机上只用间距分隔：加了圆点的话，换行时行尾会吊着一个孤零零的「·」。
+   宽屏一行放得下，才用圆点，读起来更清楚 */
+@media (min-width: 900px) {
+  .item-meta {
+    gap: 2px 0;
+  }
+
+  .item-meta > span:not(:last-child)::after {
+    content: '·';
+    margin: 0 6px;
+    color: var(--text-3);
+  }
+}
+
+.badge {
+  flex: 0 0 auto;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.badge-warn {
+  background: rgba(255, 149, 0, 0.14);
+  color: var(--orange-text);
+}
+
+.badge-danger {
+  background: rgba(255, 59, 48, 0.12);
+  color: var(--red-text);
+}
+
+/* 行尾箭头，纯 CSS 画，不用图标字体 */
+.chev {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin-left: 2px;
+  border-right: 1.8px solid var(--text-3);
+  border-bottom: 1.8px solid var(--text-3);
+  border-radius: 0 0 1px 0;
+  transform: rotate(-45deg);
+}
+
+/* ============================================================
+   状态 / 空态
+   ============================================================ */
+
+.state {
+  padding: 20px 16px;
+  text-align: center;
+  color: var(--text-2);
+  font-size: 0.875rem;
+}
+
+.state-error {
+  color: var(--red-text);
+}
+
+.empty {
+  text-align: center;
+  padding: 56px 24px 40px;
+}
+
+.empty-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 16px;
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--text-3);
+}
+
+.empty-icon svg {
+  width: 30px;
+  height: 30px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.empty-title {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.empty-hint {
+  font-size: 0.875rem;
+  color: var(--text-2);
+  margin-top: 6px;
+  line-height: 1.5;
+}
+
+.link {
+  color: var(--accent);
+}
+
+/* ============================================================
+   按钮
+   primary = 系统蓝实心；默认 = 灰色填充；ghost = 纯文字
+   ============================================================ */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 12px;
+  border: none;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition:
+    opacity 0.15s var(--ease),
+    transform 0.12s var(--ease),
+    background 0.15s var(--ease);
+}
+
+.btn:active {
+  transform: scale(0.975);
+  opacity: 0.75;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.btn-danger {
+  background: var(--red);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.btn-danger-text {
+  height: 36px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--red-text);
+}
+
+.btn-block {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.actions .btn {
+  flex: 1;
+  height: 50px;
+  font-size: 1.0625rem;
+}
+
+/* ============================================================
+   底部 TabBar（iOS：半透明毛玻璃 + 发丝分割线）
+   ============================================================ */
+
+.tabbar {
+  position: fixed;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 560px;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  padding: 5px 6px calc(5px + env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-top: 0.5px solid var(--separator);
+}
+
+.tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 0 2px;
+  border-radius: 8px;
+  font-size: 0.625rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-2);
+  transition: color 0.15s var(--ease);
+}
+
+.tab svg {
+  width: 25px;
+  height: 25px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tab.is-active {
+  color: var(--accent);
+}
+
+/* ============================================================
+   表单（录入 / 编辑）
+   结构：.form > .form-section > .form-section-title + .form-group
+   同一 group 内的行自动带发丝分割线，不用手写
+   ============================================================ */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  padding-bottom: 8px;
+}
+
+.form-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.form-section-title {
+  padding: 0 6px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text-2);
+  letter-spacing: 0;
+}
+
+.form-group {
+  background: var(--surface);
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
+.form-group > * + * {
+  border-top: 0.5px solid var(--separator);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 14px;
+}
+
+.field-row {
+  display: flex;
+}
+
+.field-row > .field + .field {
+  border-left: 0.5px solid var(--separator);
+}
+
+.field-grow {
+  flex: 1;
+}
+
+.field-label {
+  font-size: 0.7812rem;
+  color: var(--text-2);
+  letter-spacing: 0.01em;
+}
+
+.field-label em {
+  font-style: normal;
+  color: var(--red);
+}
+
+.field input,
+.field textarea,
+.field select {
+  width: 100%;
+  padding: 2px 0;
+  font-size: 1.0625rem;
+  font-family: inherit;
+  color: var(--text);
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.field input[type='date'] {
+  min-height: 24px;
+}
+
+/* 系统日期控件图标在 iOS/Chrome 里是个灰方块，压淡一点别抢戏 */
+.field input[type='date']::-webkit-calendar-picker-indicator {
+  opacity: 0.35;
+  cursor: pointer;
+}
+
+@media (prefers-color-scheme: dark) {
+  .field input[type='date']::-webkit-calendar-picker-indicator {
+    filter: invert(1);
+    opacity: 0.45;
+  }
+}
+
+.field input[type='number'] {
+  font-variant-numeric: tabular-nums;
+}
+
+.field textarea {
+  resize: none;
+  min-height: 76px;
+  line-height: 1.45;
+}
+
+/* select 用自绘箭头，去掉系统那套（iOS 上会带一圈背景） */
+.field select {
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-3) 50%),
+    linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
+  background-position:
+    calc(100% - 7px) calc(50% + 1px),
+    calc(100% - 2px) calc(50% + 1px);
+  background-size:
+    5px 5px,
+    5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 20px;
+}
+
+.field-hint {
+  font-size: 0.7812rem;
+  color: var(--text-2);
+  line-height: 1.5;
+  margin-top: 4px;
+}
+
+/* 折叠区（条码）：summary 自己当一行，展开后才是输入行 */
+.field-more {
+  font-size: 1rem;
+}
+
+.field-more summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 14px;
+  color: var(--text);
+  cursor: pointer;
+  list-style: none;
+}
+
+.field-more summary::-webkit-details-marker {
+  display: none;
+}
+
+.field-more summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-right: 1.8px solid var(--text-3);
+  border-bottom: 1.8px solid var(--text-3);
+  transform: rotate(45deg);
+  transition: transform 0.2s var(--ease);
+}
+
+.field-more[open] summary::after {
+  transform: rotate(-135deg);
+}
+
+.field-more .field {
+  border-top: 0.5px solid var(--separator);
+  padding-top: 8px;
+  padding-bottom: 12px;
+}
+
+/* 底部操作条：跟 TabBar 同一套毛玻璃 */
+.form-bar {
+  position: fixed;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 560px;
+  z-index: 12;
+  display: flex;
+  gap: 10px;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-top: 0.5px solid var(--separator);
+}
+
+.form-bar .btn {
+  flex: 1;
+  height: 50px;
+  font-size: 1.0625rem;
+}
+
+.form-bar .btn-primary {
+  flex: 2;
+}
+
+/* 删除后的撤销条：固定底部，给 5 秒反悔时间 */
+.undo-bar {
+  position: fixed;
+  right: 16px;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  left: 16px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 11px 14px 11px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.26);
+}
+
+.undo-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.875rem;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.undo-btn {
+  flex: 0 0 auto;
+  padding: 4px 2px;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.undo-btn:active {
+  opacity: 0.6;
+}
+
+/* 恢复成功的提示要浮在保存栏上方，别盖住按钮 */
+.undo-bar-ok {
+  bottom: calc(84px + env(safe-area-inset-bottom));
+}
+
+.undo-bar-ok .undo-text {
+  flex: 1 1 auto;
+  color: var(--accent);
+  text-align: center;
+}
+
+/* 首页快捷出库的撤销条：要压在底部导航上方，不然会被 TabBar 盖住 */
+.undo-bar-quick {
+  bottom: calc(66px + env(safe-area-inset-bottom));
+}
+
+.undo-bar-error .undo-text {
+  color: var(--red-text);
+}
+
+/* 卡片上的「吃掉 1」：贴着徽章行右侧，点它不跳编辑页 */
+.quick-out {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-left: auto;
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(52, 199, 89, 0.14);
+  color: var(--green-text);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.quick-out:active {
+  opacity: 0.6;
+}
+
+.quick-out:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ============================================================
+   悬浮新增按钮
+   ============================================================ */
+
+.fab {
+  position: fixed;
+  right: max(16px, calc(50% - 280px + 16px));
+  bottom: calc(90px + env(safe-area-inset-bottom));
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  box-shadow: var(--shadow-float);
+  transition: transform 0.15s var(--ease);
+}
+
+.fab svg {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+
+.fab:active {
+  transform: scale(0.92);
+}
+
+/* ============================================================
+   扫码页
+   ============================================================ */
+
+.reader {
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #000;
+}
+
+.reader:empty {
+  display: none;
+}
+
+.reader video {
+  display: block;
+  width: 100%;
+}
+
+.result {
+  margin-top: 16px;
+}
+
+/* 扫码页未启动时的引导卡片 */
+.scan-intro {
+  text-align: center;
+  padding: 34px 24px 20px;
+}
+
+.hint {
+  margin-top: 20px;
+  padding: 0 4px;
+  font-size: 0.7812rem;
+  color: var(--text-2);
+  line-height: 1.6;
+}
+
+/* ============================================================
+   统计
+   ============================================================ */
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+.stat {
+  padding: 16px 16px 18px;
+}
+
+.stat-value {
+  font-size: 2.25rem;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-label {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  margin-top: 6px;
+}
+
+.stat-total {
+  color: var(--accent);
+}
+
+/* 大数字用"醒目但不刺眼"的一档：纯 #FF9500 在白底上偏淡，
+   纯深棕又显得脏，取中间值 */
+.stat-soon {
+  color: var(--orange-strong);
+}
+
+.stat-danger {
+  color: var(--red);
+}
+
+.stat-next {
+  color: var(--green-strong);
+}
+
+/* ---------- 统计页的图表 ---------- */
+
+/* 页头的区间切换。三个短标签比 segmented 默认的等分更省宽度 */
+.seg-range {
+  flex: 0 0 auto;
+  width: 162px;
+}
+
+.seg-range .chip {
+  padding: 6px 2px;
+  font-size: 0.75rem;
+}
+
+/* 带图标的数字卡：图标在上，数字和标签在下 */
+.stat-tile {
+  padding: 14px 14px 16px;
+}
+
+.stat-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-bottom: 10px;
+  border-radius: 9px;
+}
+
+.stat-icon svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 图标底色比对应的数字颜色更淡一档，避免整张卡在抢眼 */
+.tone-blue {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tone-orange {
+  background: rgba(255, 149, 0, 0.14);
+  color: var(--orange-text);
+}
+
+.tone-red {
+  background: rgba(255, 59, 48, 0.12);
+  color: var(--red-text);
+}
+
+.tone-green {
+  background: rgba(52, 199, 89, 0.14);
+  color: var(--green-text);
+}
+
+/* 数字卡里的字号比首页那四个稍小，给图标让出高度 */
+.stat-tile .stat-value {
+  font-size: 1.875rem;
+}
+
+.stat-tile .stat-label {
+  margin-top: 2px;
+}
+
+.section-card {
+  margin-top: 12px;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.card-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+}
+
+.card-icon svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.card-note {
+  flex: 0 0 auto;
+  font-size: 0.7812rem;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.card-hint {
+  margin-top: 12px;
+  font-size: 0.7188rem;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+/* ---------- 出库概览的四个小指标 ---------- */
+
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 14px 0 2px;
+  padding: 12px 0;
+  border-top: 0.5px solid var(--separator);
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.kpi {
+  min-width: 0;
+}
+
+.kpi-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-label {
+  margin-top: 2px;
+  font-size: 0.75rem;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+/* 副标题（环比、占比）比标签更次要，超长就省略——不让它把卡片撑歪 */
+.kpi-sub {
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: 0.6875rem;
+  color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tone-text-orange {
+  color: var(--orange-strong);
+}
+
+.tone-text-green {
+  color: var(--green-text);
+}
+
+/* ---------- 出库趋势柱状图 ---------- */
+
+.trend {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 104px;
+  margin-top: 16px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--separator);
+}
+
+.trend-col {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+
+/* 柱子分两段：底色是「吃掉」，顶上那截红色是「扔掉」 */
+.trend-bar {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 3px 3px 0 0;
+  background: var(--accent);
+  transition: height 0.3s var(--ease);
+}
+
+.trend-tossed {
+  display: block;
+  width: 100%;
+  background: var(--red);
+}
+
+.trend-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-size: 0.6875rem;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 卡片里的空态：比整页空态矮一截，别把卡片撑成一大片灰 */
+.empty-mini {
+  margin-top: 14px;
+  padding: 20px 16px;
+  border-radius: 12px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  text-align: center;
+}
+
+/* ---------- 出库分布环形图 ---------- */
+
+.mini-seg {
+  flex: 0 0 auto;
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--fill);
+}
+
+.mini-seg button {
+  padding: 3px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+
+.mini-seg button.is-on {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  .mini-seg button.is-on {
+    background: #636366;
+    box-shadow: none;
+  }
+}
+
+.donut-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-top: 10px;
+}
+
+/* 环本身固定尺寸，图例吃剩余宽度；窄屏时图例自动换到下一行。
+   128px 是算过的：128 + 16 间距 + 140 图例 = 284，正好塞进 390 屏的内宽 */
+.donut {
+  flex: 0 0 auto;
+  width: 128px;
+  height: 128px;
+  margin: 0 auto;
+  /* SVG 里的 text 用 currentColor，靠这条把颜色接进主题 */
+  color: var(--text);
+}
+
+.donut-num {
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  fill: currentColor;
+  font-variant-numeric: tabular-nums;
+}
+
+.donut-cap {
+  font-size: 0.625rem;
+  fill: var(--text-2);
+}
+
+.legend {
+  flex: 1 1 140px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8125rem;
+}
+
+.legend-dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.legend-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.legend-value {
+  flex: 0 0 auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.legend-pct {
+  flex: 0 0 auto;
+  width: 34px;
+  font-size: 0.75rem;
+  color: var(--text-2);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 横条排行（出库排行 / 库存构成共用） ---------- */
+
+.bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+/* 名字最多占三分之一：再长就省略，把轨道和数字留住 */
+.bar-name {
+  flex: 0 0 auto;
+  max-width: 34%;
+  overflow: hidden;
+  font-size: 0.8438rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-track {
+  flex: 1;
+  min-width: 0;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--fill);
+}
+
+.bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--orange);
+  transition: width 0.3s var(--ease);
+}
+
+.bar-fill-accent {
+  background: var(--accent);
+}
+
+.bar-value {
+  flex: 0 0 auto;
+  min-width: 44px;
+  font-size: 0.7812rem;
+  color: var(--text-2);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 可点的横条（跳回清单看该分组） */
+.bar-row-btn {
+  padding: 6px 4px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.15s var(--ease);
+}
+
+.bar-row-btn:active {
+  background: var(--fill);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bar-row-btn:hover {
+    background: var(--fill);
+  }
+}
+
+/* 320 级别的窄屏：四个指标挤成一排会把标签压成竖的，折成 2×2 */
+@media (max-width: 359px) {
+  .kpi-row {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px 8px;
+  }
+}
+
+/* ============================================================
+   设置
+   ============================================================ */
+
+.panel {
+  margin-bottom: 12px;
+}
+
+.panel-title {
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.panel-desc {
+  font-size: 0.8438rem;
+  color: var(--text-2);
+  margin: 6px 0 14px;
+  line-height: 1.55;
+}
+
+/* 设置项：左边彩色圆角图标 + 标题，右边箭头 */
+.list-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.list-link:active {
+  background: var(--fill);
+}
+
+.list-icon {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 29px;
+  height: 29px;
+  border-radius: 7.5px;
+  color: #ffffff;
+}
+
+.list-icon svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.list-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 1rem;
+}
+
+.list-value {
+  font-size: 0.9375rem;
+  color: var(--text-2);
+}
+
+.settings-note {
+  padding: 4px 6px 0;
+  font-size: 0.7812rem;
+  color: var(--text-2);
+  line-height: 1.55;
+}
+
+.settings-note-error {
+  color: var(--red-text);
+}
+
+.settings-note-ok {
+  color: var(--green-text);
+}
+
+/* 设置项图标底色，对应 iOS 设置里那种彩色圆角方块 */
+.icon-blue {
+  background: var(--accent);
+}
+
+.icon-green {
+  background: var(--green);
+}
+
+.icon-orange {
+  background: var(--orange);
+}
+
+.icon-red {
+  background: var(--red);
+}
+
+/* 回收站行：名字 + 一行小字，右边恢复按钮。按钮不能跟着整行点击 */
+.trash-row {
+  align-items: flex-start;
+  cursor: default;
+}
+
+.trash-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 1px;
+}
+
+.trash-name {
+  font-size: 1rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trash-meta {
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+
+.trash-restore {
+  flex: 0 0 auto;
+  align-self: center;
+  height: 30px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.trash-restore:active {
+  opacity: 0.6;
+}
+
+.trash-restore:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ============================================================
+   左侧分组栏
+   手机：fixed 抽屉（transform 滑入），宽屏（≥900px）：sticky 常驻
+   ============================================================ */
+
+/* 手机端的抽屉开关，宽屏隐藏 */
+.side-toggle {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  left: max(12px, calc(50% - 268px));
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 76%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.side-toggle svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+/* 有抽屉开关的页面（非表单页）给顶栏留出空间 */
+.app-shell.has-toggle .app-main {
+  padding-top: 64px;
+}
+
+.app-side {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 30;
+  width: 272px;
+  max-width: 84vw;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 12px calc(14px + env(safe-area-inset-bottom));
+  background: var(--surface);
+  /* 滚动交给里面的 .side-scroll，底部那组入口才能固定住 */
+  overflow: hidden;
+  transform: translateX(-100%);
+  transition: transform 0.3s var(--ease);
+}
+
+/*
+  分组 / 标签列表的滚动区。
+  min-height: 0 不能省：flex 子项的默认 min-height 是内容高度，
+  不加的话它会被内容撑开，把底部的固定入口顶出视口。
+*/
+.side-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.app-side.is-open {
+  transform: none;
+  box-shadow: 12px 0 40px rgba(0, 0, 0, 0.18);
+}
+
+.side-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(1px);
+}
+
+.side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px 16px;
+}
+
+.side-brand {
+  font-size: 1.375rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.side-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.side-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.9375rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s var(--ease);
+}
+
+/* 触屏上 :hover 会在点完之后"粘住"（手指抬起仍然高亮），
+   所以 hover 效果只在有真指针的设备上启用 */
+@media (hover: hover) and (pointer: fine) {
+  .side-item:hover {
+    background: var(--fill);
+  }
+}
+
+.side-item.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.side-row {
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+  transition: background 0.15s var(--ease);
+}
+
+.side-row.is-active {
+  background: var(--accent-soft);
+}
+
+.side-row.is-active .side-item {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.side-item-plain {
+  flex: 1;
+  min-width: 0;
+  padding-right: 4px;
+}
+
+.side-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 侧栏底部的入口项：图标在上、文字在下，居中。
+   桌面和平板都靠 grid 排成多列，所以这里不写 flex 方向相关的宽度 */
+.side-item-link {
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  height: 100%;
+  padding: 8px 2px;
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.side-item-link svg {
+  flex: 0 0 auto;
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.side-name-muted {
+  color: var(--text-2);
+}
+
+.side-count {
+  flex: 0 0 auto;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.side-item.is-active .side-count,
+.side-row.is-active .side-count {
+  color: var(--accent);
+}
+
+/* 触屏没有 hover，操作按钮保持半可见，避免「发现不了能改名」 */
+.side-op {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-right: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  opacity: 0.55;
+  cursor: pointer;
+  transition:
+    opacity 0.15s var(--ease),
+    background 0.15s var(--ease);
+}
+
+/* 视觉仍是 26px 的小图标，但上下各外扩 6px 当热区——手指按不中这么小的方块。
+   只在垂直方向扩：水平方向相邻两个按钮扩了会互相吃掉点击 */
+.side-op::after {
+  content: '';
+  position: absolute;
+  inset: -6px 0;
+}
+
+.side-op svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .side-op:hover {
+    opacity: 1;
+    background: var(--fill);
+  }
+
+  .side-op-danger:hover {
+    color: var(--red-text);
+  }
+}
+
+.side-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 9px;
+  background: var(--fill);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8125rem;
+  outline: none;
+}
+
+.side-input:focus {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.side-input-edit {
+  margin: 2px 0;
+}
+
+.side-new {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--separator);
+}
+
+.side-add {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 1.0625rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.side-add:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.side-error {
+  margin-top: 8px;
+  padding: 0 6px;
+  font-size: 0.7812rem;
+  color: var(--red-text);
+}
+
+/* 底部区域：固定入口 + 说明文字，靠 margin-top:auto 推到底。
+   flex: 0 0 auto 是必须的——否则列表一长，它会被 flex 压缩 */
+.side-bottom {
+  flex: 0 0 auto;
+  margin-top: auto;
+  padding-top: 16px;
+}
+
+/* 侧栏底部的固定入口：新建分组/新建标签 + 四个页面入口。
+   六项共用 .side-item-link 一套样式（图标上、文字下），层级完全一致；
+   手机端只留前两个（页面导航在底部 TabBar 里已有），所以是两列。 */
+.side-links {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--separator);
+}
+
+/* 手机抽屉里不重复放页面入口 */
+.side-link-nav {
+  display: none;
+}
+
+.side-tip {
+  padding: 14px 8px 0;
+  font-size: 0.7188rem;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+/* 删除确认弹层（iOS Alert 形态：居中、圆角 14、按钮并排） */
+.side-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  background: rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(2px);
+}
+
+.side-modal {
+  width: 100%;
+  max-width: 300px;
+  padding: 20px 18px 16px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  text-align: center;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+}
+
+.side-modal-title {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.side-modal-desc {
+  margin-top: 6px;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.side-modal-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.side-modal-actions .btn {
+  flex: 1;
+  height: 44px;
+  font-size: 1rem;
+}
+
+/* ============================================================
+   常驻侧栏（≥640px：平板与桌面）
+   手机形态（<640）完全不变，仍是抽屉
+   640~899 是平板档，侧栏收窄、内边距收紧，下面单独一段覆盖
+   ============================================================ */
+@media (min-width: 640px) {
+  .app-shell {
+    max-width: 980px;
+  }
+
+  .app-side {
+    position: sticky;
+    top: 0;
+    /* vh 在移动浏览器里包含地址栏高度，dvh 跟着可视区域变化；旧浏览器落到上一行 */
+    height: 100vh;
+    height: 100dvh;
+    width: var(--side-w);
+    max-width: none;
+    flex: 0 0 var(--side-w);
+    padding-top: 20px;
+    transform: none;
+    box-shadow: none;
+    border-right: 0.5px solid var(--separator);
+    background: color-mix(in srgb, var(--surface) 70%, transparent);
+  }
+
+  .side-mask,
+  .side-toggle,
+  .side-close {
+    display: none;
+  }
+
+  /* 宽屏没有底部 tab 栏，四个页面入口挪到侧栏底部。
+     和「新建分组/新建标签」排成 3 列 2 行的同一组格子，
+     避免出现「上面是按钮、下面是导航」的两层结构 */
+  .side-links {
+    grid-template-columns: repeat(3, 1fr);
+    padding-top: 12px;
+  }
+
+  .side-link-nav {
+    display: flex;
+  }
+
+  .side-links .side-count {
+    display: none;
+  }
+
+  .side-links .side-name {
+    white-space: nowrap;
+  }
+
+  .app-shell.has-toggle .app-main {
+    padding-top: 24px;
+  }
+
+  .app-main {
+    width: 100%;
+    max-width: 660px;
+    margin: 0 auto;
+    /* 100px 是给固定底栏（表单页）留的空间，列表页多出来的空白不影响观感 */
+    padding: 28px 28px 100px;
+  }
+
+  .page-head {
+    margin-top: 4px;
+  }
+
+  .title {
+    font-size: 2.125rem;
+  }
+
+  /* 宽屏用侧栏导航，底部 tab 栏多余 */
+  .tabbar {
+    display: none;
+  }
+
+  .fab {
+    right: max(24px, calc(50% - 432px));
+    bottom: 32px;
+  }
+
+  /* 表单页不渲染侧栏（App.vue 里 v-if="showTab"），所以内容列在视口里居中。
+     底部操作条照抄这个居中逻辑，宽度取 604 = 660 - 2×28，正好压在卡片边缘上 */
+  .form-bar {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: min(604px, calc(100vw - 56px));
+    max-width: none;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  .stat-grid {
+    gap: 14px;
+    /* 宽屏一行放四个：2×2 会把每张卡拉得很宽，数字孤零零缩在左边 */
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  /* 宽屏纵向空间富余，图表可以高一档，趋势更容易看出形状 */
+  .trend {
+    height: 128px;
+  }
+
+  .donut {
+    width: 168px;
+    height: 168px;
+  }
+}
+
+/* ============================================================
+   移动端补丁（< 900px，即抽屉形态。桌面不需要这些）
+   ============================================================ */
+@media (max-width: 899px) {
+  /* iOS Safari 的硬规则：输入框字号 < 16px 时，一聚焦就把整个页面放大，
+     而且放大后不会自己缩回去。表单主体已是 17px，这里兜住侧栏那两个输入框。
+     平板也算触屏，所以这条留在 899 这一档。 */
+  .side-input {
+    font-size: 1rem;
+  }
+}
+
+/* 抽屉形态独有的补丁：≥640 侧栏是常驻的，不该有抽屉的圆角和滚动隔离 */
+@media (max-width: 639px) {
+  /* 分组行从 38px 拔到 42px，接近苹果建议的 44px 触控高度 */
+  .side-item {
+    padding-top: 11px;
+    padding-bottom: 11px;
+  }
+
+  /* 侧边面板只在右侧开头，看齐 iOS 的 sheet 观感 */
+  .app-side {
+    border-radius: 0 18px 18px 0;
+  }
+
+  /* 横向筛选条滚到边界不该带动整页，同时避免 iOS 从左边缘右滑触发「后退」 */
+  .chips {
+    overscroll-behavior-x: contain;
+  }
+}
+
+/* ============================================================
+   平板档（640–899）：侧栏常驻但收窄
+   这一档的空间刚好够「侧栏 + 一列卡片」，用抽屉反而浪费宽度
+   ============================================================ */
+@media (min-width: 640px) and (max-width: 899px) {
+  :root {
+    /* 27vw 在 640 → 172、899 → 242，两端用 clamp 兜住最小值 */
+    --side-w: clamp(196px, 27vw, 240px);
+  }
+
+  .app-main {
+    max-width: none;
+    padding: 20px 20px 96px;
+  }
+
+  .app-shell.has-toggle .app-main {
+    padding-top: 20px;
+  }
+
+  .title {
+    font-size: 1.75rem;
+  }
+
+  .side-brand {
+    font-size: 1.1875rem;
+  }
+
+  /* 侧栏只有 200 出头，四个入口的文字要再小一点才排得下 */
+  .side-links .side-item-link {
+    font-size: 0.6562rem;
+    gap: 2px;
+    padding: 7px 1px;
+  }
+
+  .form-bar {
+    width: min(604px, calc(100vw - 40px));
+  }
+}
+
+/* 常驻侧栏时，底部操作条要避开侧栏并跟内容列对齐（没有 TabBar，贴底） */
+@media (min-width: 640px) {
+  .bulk-bar {
+    bottom: 0;
+    left: calc(50% + (var(--side-w) / 2));
+    width: min(604px, calc(100vw - var(--side-w) - 40px));
+    max-width: none;
+  }
+}
+
+/* ============================================================
+   横屏（手机横过来）：高度只有 390 上下，纵向留白必须收紧
+   ============================================================ */
+@media (orientation: landscape) and (max-height: 520px) {
+  .app-main {
+    padding-bottom: 72px;
+  }
+
+  .page-head {
+    margin: 4px 0 12px;
+  }
+
+  .title {
+    font-size: 1.625rem;
+  }
+
+  .side-head {
+    padding-bottom: 10px;
+  }
+
+  .side-brand {
+    font-size: 1.125rem;
+  }
+
+  /* 横屏最缺的是高度，说明文字可以省 */
+  .side-tip {
+    display: none;
+  }
+
+  /* 底部弹层改成居中卡片，横屏下贴底会盖掉太多内容 */
+  .bulk-mask {
+    align-items: center;
+    padding: 16px;
+  }
+
+  .bulk-sheet {
+    max-height: 88dvh;
+    border-radius: 16px;
+  }
+}
+
+/* 尊重"减弱动态效果"的系统设置 */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* ============================================================
+   商品码 / 商品档案 / 库存
+   ============================================================ */
+
+/* 页头右上角的文字入口（商品库、新建），比按钮轻，不抢标题 */
+.head-link {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.head-link:active {
+  opacity: 0.6;
+}
+
+/* 商品码：等宽字体 + 字距，念出来、抄下来都不会看错 */
+.code-chip {
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 0.7812rem;
+  letter-spacing: 0.04em;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--text-2);
+}
+
+/* ---------- 商品主图 ---------- */
+
+/* 列表里的缩略图。没图的用首字占位，保证两种行高一致 */
+.item-thumb {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: var(--fill);
+}
+
+.item-thumb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-3);
+  /* 首字用背景色块托住，避免白底图片和行背景糊在一起 */
+  background: var(--fill-2, var(--fill));
+}
+
+/* ---------- 清单 / 商品库的卡片：图 + 文字 + 到期进度条 ---------- */
+
+/* .card.item 本来是「一行 flex」（清单页最早只有一行字），
+   现在第二行要放进度条，所以改成块级，第一行再自己 flex */
+.card.item.item-card {
+  display: block;
+  padding: 12px 14px;
+}
+
+.row-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+/* 大一号的缩略图：42px 的小图配三行文字会显得头重脚轻 */
+.item-thumb-lg {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  font-size: 1.25rem;
+}
+
+/* 箭头跟着首行居中，而不是整个卡片居中 */
+.item-card .chev {
+  margin-top: 17px;
+}
+
+/* 多选圆点同理，对齐名字那一行 */
+.item-card .select-dot {
+  margin-top: 6px;
+}
+
+/* 徽章从右侧挪到名字下面：窄屏才有地方同时放「数量」和「到期」 */
+.item-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+/* ---------- 到期进度条 ---------- */
+
+.expire-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.expire-track {
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--fill);
+  overflow: hidden;
+}
+
+/* 宽度由组件内联给；颜色三档，和到期徽章同一套口径 */
+.expire-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--green);
+  transition: width 0.3s var(--ease);
+}
+
+.expire-fill.is-warn {
+  background: var(--orange);
+}
+
+.expire-fill.is-danger {
+  background: var(--red);
+}
+
+.expire-note {
+  flex: 0 0 auto;
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+/* 卡片上的品牌名：可点，点了只看这个品牌 */
+.brand-chip {
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+/* ---------- 编辑页：图片选择 ---------- */
+
+.image-picker {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px;
+}
+
+.image-thumb,
+.image-empty {
+  position: relative;
+  flex: 0 0 auto;
+  width: 88px;
+  height: 88px;
+  padding: 0;
+  border: none;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--fill);
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.image-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.image-thumb:disabled,
+.image-empty:disabled {
+  opacity: 0.6;
+}
+
+.image-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  /* 虚线框：一眼看出是「可以往里放东西」的位置，不是已经有的图 */
+  border: 1px dashed var(--separator);
+  font-size: 0.75rem;
+}
+
+.image-empty svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.image-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 0.75rem;
+}
+
+.image-actions {
+  min-width: 0;
+  flex: 1;
+}
+
+.image-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 原生 file input 藏起来，但别用 display:none —— 某些浏览器会因此不让点开选择框 */
+.image-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---------- 编辑页：品牌选择 ---------- */
+
+.brand-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.brand-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.brand-new {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--fill);
+}
+
+.brand-new input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.brand-new select {
+  flex: 0 1 110px;
+}
+
+/* ============================================================
+   品牌管理页（/brands）
+   一行一个品牌，点开就地改名 / 换分类 / 删除。
+   ============================================================ */
+
+/* 顶部新建条：输入 + 分类 + 添加。三样同高，窄屏也排得下 */
+.brand-create {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.brand-create-name,
+.brand-create-cat {
+  height: 38px;
+  min-width: 0;
+  padding: 0 10px;
+  border: none;
+  border-radius: 10px;
+  background-color: var(--fill);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.9375rem;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.brand-create-name {
+  flex: 1 1 auto;
+}
+
+.brand-create-name:focus,
+.brand-create-cat:focus {
+  background-color: var(--fill-strong);
+}
+
+/* 原生 select 的箭头在明暗两套主题下都不好看，自绘一个 */
+.brand-create-cat,
+.brand-field select {
+  padding-right: 22px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-3) 50%),
+    linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
+  background-position:
+    calc(100% - 12px) calc(50% + 1px),
+    calc(100% - 7px) calc(50% + 1px);
+  background-size:
+    5px 5px,
+    5px 5px;
+  background-repeat: no-repeat;
+}
+
+.brand-create-cat {
+  flex: 0 0 88px;
+}
+
+.brand-create-btn {
+  flex: 0 0 auto;
+  height: 38px;
+  padding: 0 14px;
+  font-size: 0.9375rem;
+}
+
+/* 页面说明：一句就够，别变成一块教程 */
+.brand-hint {
+  margin: 0 2px 14px;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.brand-group + .brand-group {
+  margin-top: 18px;
+}
+
+.brand-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px 2px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+}
+
+.brand-group-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--fill);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.55;
+  letter-spacing: 0;
+  text-align: center;
+  color: var(--text-2);
+}
+
+/* item-list 的分隔线是按 .item 写的，这里换成品牌行 */
+.item-list > li + li > .brand-item {
+  border-top: 0.5px solid var(--separator);
+}
+
+.brand-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 13px 14px;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s var(--ease);
+}
+
+.brand-head:active {
+  background: var(--fill);
+}
+
+.brand-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+
+.brand-count {
+  flex: 0 0 auto;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 展开时 › 转成 ˅，不用换图标 */
+.brand-chev {
+  transition: transform 0.2s var(--ease);
+}
+
+.brand-chev.is-down {
+  transform: rotate(45deg);
+}
+
+.brand-edit {
+  display: grid;
+  gap: 10px;
+  padding: 2px 14px 14px;
+}
+
+.brand-field {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-field-label {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+
+.brand-field input,
+.brand-field select {
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 10px;
+  background-color: var(--fill);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.9375rem;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.brand-edit-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.brand-edit-actions .btn {
+  flex: 1;
+  height: 40px;
+  padding: 0 10px;
+  font-size: 0.9375rem;
+}
+
+
+/* ---------- 分类 / 位置选择器（表单内） ---------- */
+
+.opt-picker {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.opt-select-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* select 本体沿用 .field select 的外观（自绘箭头），这里只让它占满剩余宽度 */
+.opt-select-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 「＋」和下拉同一行：小方钮，不抢主内容的注意力 */
+.opt-add-btn {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  margin-right: -2px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s var(--ease);
+}
+
+.opt-add-btn:active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 新建弹层里的输入框。弹层是居中对齐的，输入内容要左边对齐才好读 */
+.opt-modal-input {
+  width: 100%;
+  height: 42px;
+  margin-top: 14px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 11px;
+  background: var(--fill);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 1rem;
+  text-align: left;
+  outline: none;
+}
+
+.opt-modal-input:focus {
+  background: var(--fill-strong);
+}
+
+.opt-add-error {
+  margin: 8px 0 0;
+  font-size: 0.75rem;
+  color: var(--danger);
+}
+
+
+/* ---------- 分类 / 位置管理页 ---------- */
+
+.opt-manage-section + .opt-manage-section {
+  margin-top: 26px;
+}
+
+.opt-manage-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px 2px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+}
+
+.opt-manage-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--fill);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.55;
+  letter-spacing: 0;
+  text-align: center;
+  color: var(--text-2);
+}
+
+.opt-manage-create {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.opt-manage-create input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 10px;
+  background-color: var(--fill);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.9375rem;
+  outline: none;
+}
+
+.opt-manage-create input:focus {
+  background-color: var(--fill-strong);
+}
+
+.opt-manage-create-btn {
+  flex: 0 0 auto;
+  height: 38px;
+  padding: 0 14px;
+  font-size: 0.9375rem;
+}
+
+/* 行结构与品牌管理页一致：头部一行点开，展开后是改名 / 删除 */
+.item-list > li + li > .opt-manage-item {
+  border-top: 0.5px solid var(--separator);
+}
+
+.opt-manage-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 13px 14px;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s var(--ease);
+}
+
+.opt-manage-head:active {
+  background: var(--fill);
+}
+
+.opt-manage-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+
+.opt-manage-used {
+  flex: 0 0 auto;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 没在用的淡一点：一眼能看出哪些是可以删的 */
+.opt-manage-used.is-zero {
+  color: var(--text-3);
+}
+
+.opt-manage-edit {
+  display: grid;
+  gap: 10px;
+  padding: 2px 14px 14px;
+}
+
+.opt-manage-warn {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+
+/* 扫码页的手动输入行，和搜索框同一套外观 */
+.manual {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  margin-bottom: 0;
+}
+
+/* ---------- 扫码后的库存面板 ---------- */
+
+.stock-card {
+  padding: 18px 16px 14px;
+}
+
+.stock-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.stock-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.stock-info .item-name {
+  font-size: 1.125rem;
+  white-space: normal;
+}
+
+.stock-value {
+  flex: 0 0 auto;
+  font-size: 2.5rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.stock-unit {
+  margin-left: 4px;
+  font-size: 0.875rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--text-2);
+}
+
+.stock-due {
+  margin-top: 12px;
+  font-size: 0.8438rem;
+  color: var(--text-2);
+}
+
+.stock-due.is-warn {
+  color: var(--orange-text);
+}
+
+.stock-due.is-danger {
+  color: var(--red-text);
+}
+
+/* 入库 / 出库两个大按钮：手机上要一指能按到 */
+.stock-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.stock-actions .btn {
+  height: 48px;
+  font-size: 1rem;
+}
+
+.stock-flash {
+  margin-top: 12px;
+  text-align: center;
+  font-size: 0.8438rem;
+  color: var(--green-text);
+}
+
+.stock-links {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  margin-top: 12px;
+  font-size: 0.875rem;
+}
+
+/* 长得像链接的按钮：清掉 button 的默认外观 */
+.link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* ---------- 商品档案页 ---------- */
+
+.qr-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 6px 2px;
+}
+
+/* 二维码是黑模块透明底，必须铺白底，否则深色模式下看不见 */
+.qr-img {
+  flex: 0 0 auto;
+  width: 108px;
+  height: 108px;
+  padding: 6px;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: var(--shadow-card);
+}
+
+.qr-info {
+  min-width: 0;
+}
+
+.qr-code {
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.qr-hint {
+  margin-top: 4px;
+  font-size: 0.7812rem;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.qr-copy {
+  margin-top: 8px;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 0.8125rem;
+}
+
+.stock-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.stock-btns {
+  display: flex;
+  gap: 8px;
+}
+
+.stock-btns .btn {
+  min-width: 64px;
+  height: 40px;
+}
+
+.batch-list {
+  margin-top: 12px;
+  border-top: 0.5px solid var(--separator);
+}
+
+.batch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 2px;
+  font-size: 0.8438rem;
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.batch:last-child {
+  border-bottom: none;
+}
+
+.batch-date {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-qty {
+  flex: 1;
+  color: var(--text-2);
+}
+
+.batch-left {
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.badge-muted {
+  color: var(--text-3);
+}
+
+.empty-action {
+  margin-top: 16px;
+}
+
+/* ============================================================
+   标签（商品档案的多选描述）
+   ============================================================ */
+
+/* 侧栏分段标题：分组 / 标签。
+   两段作用于不同对象，标题是唯一能让人分清「点哪个」的线索 */
+.side-section {
+  margin: 14px 0 4px;
+  padding: 0 12px;
+  font-size: 0.7188rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+
+/* 第一个标题跟品牌行之间不用再撑一段 */
+.side-head + .side-section {
+  margin-top: 4px;
+}
+
+/* 段落标题 + 右侧小入口（目前只有「品牌 · 管理」这种） */
+.side-section-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 14px 0 4px;
+  padding-right: 10px;
+}
+
+.side-head + .side-section-row {
+  margin-top: 4px;
+}
+
+.side-section-row .side-section {
+  margin: 0;
+}
+
+.side-section-link {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 0.7188rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+}
+
+.side-section-link:active {
+  background: var(--accent-soft);
+}
+
+.side-empty {
+  margin: 4px 0 0;
+  padding: 0 12px;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+/* 列表行里的小号标签：和 code-chip 同高，点一下跳到该标签 */
+.tag-chip-sm {
+  padding: 1px 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+/* 表单里已选中的标签 */
+.tag-chip.is-on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 已选标签的移除按钮：视觉 14px，热区靠 padding 撑到 24px。
+   不能再大了，否则 chip 本身会变成圆角方块 */
+.tag-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-right: -4px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 0.9375rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tag-x:hover {
+    opacity: 1;
+    background: rgba(0, 0, 0, 0.08);
+  }
+}
+
+.tag-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--fill);
+}
+
+/* 输入框去掉一切默认外观，看起来就像 chips 的延伸 */
+.tag-input {
+  flex: 1 1 112px;
+  min-width: 112px;
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9375rem;
+  outline: none;
+}
+
+.tag-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.tag-suggest .tag-chip {
+  cursor: pointer;
+}
+
+/* 商品库顶部的「只看标签 X」提示条 */
+.filter-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.875rem;
+}
+
+.filter-state-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-state-clear {
+  flex: 0 0 auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* iOS Safari：输入框字号 < 16px 一聚焦就整页放大 */
+@media (max-width: 899px) {
+  .tag-input {
+    font-size: 1rem;
+  }
+}
+
+/* 商品列表里的标签行：单独占一行。
+   塞进 .item-meta 会和商品码、位置抢宽度，把一行挤成两行、右边徽章歪掉 */
+.item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* ============================================================
+   侧栏底部：新建入口（由侧栏最后那组格子里的按钮唤出）
+   ============================================================ */
+
+/* 新建框被按钮唤出后出现在段标题下方，不再需要分隔线 */
+.side-new-inline {
+  margin: 0 0 8px;
+  padding-top: 0;
+  border-top: none;
+}
+
+/* ============================================================
+   页头多入口 / 轻提示
+   ============================================================ */
+
+.head-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* .head-link 有时是 button（选择、打印），补齐按钮默认样式 */
+button.head-link {
+  border: none;
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.head-link-strong {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+
+.head-link:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.flash {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+/* ============================================================
+   商品库多选与批量打标签
+   ============================================================ */
+
+/* 选中行整块浅蓝底，配合左边的圆圈勾选 */
+.card.item.is-selected {
+  background: var(--accent-soft);
+}
+
+.select-dot {
+  position: relative;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin-right: 2px;
+  border: 1.5px solid var(--separator);
+  border-radius: 50%;
+  background: var(--surface);
+}
+
+.select-dot.is-on {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+/* 勾：用两条边画，比塞 SVG 或伪字体省事，也不受字体影响 */
+.select-dot.is-on::after {
+  content: '';
+  position: absolute;
+  left: 6.5px;
+  top: 3px;
+  width: 6px;
+  height: 11px;
+  border: 2px solid #fff;
+  border-top: none;
+  border-left: none;
+  transform: rotate(45deg);
+}
+
+/* 多选时列表要能被操作条盖住的部分留出来，否则最后一条永远点不到 */
+.has-bulk {
+  padding-bottom: 132px;
+}
+
+.bulk-bar {
+  position: fixed;
+  left: 50%;
+  /* 手机端要叠在 TabBar 之上，桌面没有 TabBar（底部就是 0） */
+  bottom: calc(56px + env(safe-area-inset-bottom));
+  z-index: 12;
+  width: 100%;
+  max-width: 560px;
+  padding: 10px 16px;
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-top: 0.5px solid var(--separator);
+}
+
+.bulk-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.bulk-count {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.bulk-text {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bulk-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.bulk-actions .btn {
+  flex: 1;
+  height: 42px;
+}
+
+.bulk-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(2px);
+}
+
+.bulk-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 80dvh;
+  overflow-y: auto;
+  padding: 18px 16px calc(16px + env(safe-area-inset-bottom));
+  border-radius: 18px 18px 0 0;
+  background: var(--surface);
+  box-shadow: 0 -18px 48px rgba(0, 0, 0, 0.24);
+}
+
+.bulk-title {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.bulk-desc {
+  margin-top: 4px;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+
+/* 弹层里不要再套一层灰底，直接铺在面板上 */
+.bulk-sheet .tag-picker {
+  margin: 14px 0;
+  padding: 0;
+  background: transparent;
+}
+
+.tag-chip-btn {
+  border: none;
+  font: inherit;
+  font-size: 0.875rem;
+  padding: 8px 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.tag-chip-btn:disabled {
+  opacity: 0.5;
+}
+
+.bulk-empty {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+
+.bulk-sheet .btn-block {
+  margin-top: 4px;
+  height: 44px;
+}
+
+/* ============================================================
+   标签打印：A4 贴纸
+   屏幕上是白纸预览，打印时切成 mm 单位、3 列排满
+   ============================================================ */
+
+.print-picker {
+  margin-bottom: 20px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.print-picker-title {
+  padding: 12px 14px 8px;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+
+.print-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 0.5px solid var(--separator);
+  font-size: 0.9375rem;
+  cursor: pointer;
+}
+
+.print-pick input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+
+.print-pick-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.print-pick-code {
+  flex: 0 0 auto;
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 0.7812rem;
+  color: var(--text-2);
+}
+
+.print-stage {
+  display: flex;
+  justify-content: center;
+}
+
+/* 白纸：始终白底黑字，不跟随深色模式——纸不会因为系统主题变黑 */
+.sheet {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  width: 100%;
+  padding: 10px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: var(--shadow-card);
+}
+
+.label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border: 1px dashed #d8d8dd;
+  border-radius: 6px;
+  break-inside: avoid;
+  text-align: center;
+}
+
+/* 深色模式下二维码是黑模块透明底，必须自己铺白 */
+.label-qr {
+  width: 76px;
+  height: 76px;
+  background: #fff;
+}
+
+.label-name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #1c1c1e;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.label-code {
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
+  color: #636366;
+}
+
+.label-meta {
+  font-size: 0.625rem;
+  color: #8e8e93;
+}
+
+.print-hint {
+  margin-top: 14px;
+  font-size: 0.7812rem;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+@media (min-width: 640px) {
+  .sheet {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .label-qr {
+    width: 92px;
+    height: 92px;
+  }
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 8mm;
+  }
+
+  html,
+  body {
+    background: #fff;
+  }
+
+  /* 外壳的居中、最大宽度、底部留白全部清零，否则纸会偏 */
+  .app-shell,
+  .app-col,
+  .app-main,
+  .print-page {
+    max-width: none !important;
+    width: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+
+  .print-toolbar,
+  .print-picker,
+  .print-hint,
+  .flash,
+  .side-toggle,
+  .tabbar,
+  .fab {
+    display: none !important;
+  }
+
+  .print-stage {
+    display: block;
+  }
+
+  .sheet {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0;
+    width: auto;
+    padding: 0;
+    border-radius: 0;
+    background: #fff;
+    box-shadow: none;
+  }
+
+  .label {
+    padding: 2mm 1mm;
+    border: 0.2mm dashed #c8c8cd;
+    border-radius: 0;
+    gap: 0.6mm;
+  }
+
+  .label-qr {
+    width: 18mm;
+    height: 18mm;
+  }
+
+  .label-name {
+    font-size: 9pt;
+  }
+
+  .label-code {
+    font-size: 7pt;
+    color: #444;
+  }
+
+  .label-meta {
+    font-size: 6.5pt;
+    color: #666;
+  }
+}
