@@ -593,6 +593,10 @@ scp -r .build/addon/* your-user@<HA地址>:/addons/expiry_keeper_v2/
   局域网 http 也能用，只是没有离线缓存）
 - 想用域名：反代把 `expiry.你的域名` 指到 `<HA地址>:8100`，注意 WebSocket 不需要、但要允许大响应体（导入 JSON）
 
+> 这个端口是**独立端口**，不会跟着 HA 自己的域名一起暴露。如果你的反代（或 DDNS 端口映射）
+> 只把 443 转到 HA 的 80/8123，那外网访问 `:8100` 会直接连不上——需要在反代里**再加一条**
+> 指向 `HA:8100` 的规则，或者用同一域名下的 `/expiry` 路径前缀转发（前端需相应调整 `base`）。
+
 **为什么不用 ingress**：前端是 `createWebHistory` + 绝对资源路径（`/assets/...`），挂在
 `/api/hassio_ingress/<token>/` 下会去请求 HA 根路径的资源，结果是白屏；PWA 的 scope 也对不上。
 所以 `config.yaml` 里 `ingress: false` + `webui` 直连端口。硬要 ingress 的话，得把 vite `base`
@@ -612,16 +616,48 @@ scp -r .build/addon/* your-user@<HA地址>:/addons/expiry_keeper_v2/
 ### 6. 升级
 
 改 `config.yaml` 的 `version`（比如 `0.1.0` → `0.1.1`，不改版本号 HA 不认新构建）→ 重新 `pack-addon.sh`
-→ 覆盖 `/addons/expiry_keeper_v2` → 加载项页面「检查更新」→ 更新。
+→ 覆盖 `/addons/expiry_keeper_v2` → **重启 Supervisor**（见下）→ 加载项页面「检查更新」→ 更新。
 数据库结构变更由 `db.py` 的 `_MIGRATIONS` 在启动时自动补列，不需要手动 SQL。
+
+### 7. 三个踩过的坑
+
+**① `homeassistant_api` 少一个字母，传感器全 401**
+
+加载项配置里这两个开关管的事完全不同：
+
+| 配置项 | 给的是什么 | 少了会怎样 |
+|---|---|---|
+| `hassio_api: true` | `SUPERVISOR_TOKEN` 环境变量 | `ha_bridge` 认不出自己在加载项里，`"ha": false`，完全不推 |
+| `homeassistant_api: true` | 允许经 supervisor 代理调 HA Core 的 `/api/states` | 日志里每个传感器一条 `HA rejected sensor.expiry_items: 401 Unauthorized`，页面正常但仪表盘永远是旧值 |
+
+两个都要开。401 是代理层拒的，跟长期令牌无关，排查时别往令牌方向找。
+
+**② 本地加载项改了文件，Supervisor 不会自己发现**
+
+`ha store reload` 只重新拉 git 仓库，**不重扫 `/addons`**；文件拷进去后商店里依然看不见。
+必须重启 Supervisor 服务才重新扫描：
+
+```bash
+ha supervisor restart      # 只重启 supervisor，HA 核心和其它加载项不受影响
+```
+
+然后改过 `version` 的会显示为可更新。所以本地开发的完整循环是：
+覆盖文件 → 改 `version` → 重启 supervisor → 更新加载项。
+
+**③ 同一个实体 id 只能有一个写入方**
+
+`ha_bridge` 写的是固定的 `sensor.expiry_items / _soon / _expired / _next`。
+如果旧版加载项（v1，写的是同一组 id）还在跑，两边各自推自己的数字，
+仪表盘上的值会来回跳。**升级时一定要把旧版停掉**，并在它页面上把「启动时启动」关掉
+（`boot: manual`），否则 HA 重启后它又自己起来抢。
 
 ### 纯 Docker 运行（没有 supervisor 的情况）
 
 ```bash
 cd E:/tools/guoqila
-docker build -t expiry-keeper:0.1.0 .build/addon
+docker build -t expiry-keeper:0.1.1 .build/addon
 docker run -d --name expiry --restart unless-stopped \
-  -p 8100:8100 -v /srv/expiry-data:/data expiry-keeper:0.1.0
+  -p 8100:8100 -v /srv/expiry-data:/data expiry-keeper:0.1.1
 ```
 
 这种跑法拿不到 `SUPERVISOR_TOKEN`，HA 传感器推不上去，要在加载项配置里手动填 `ha_url`
