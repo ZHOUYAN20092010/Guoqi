@@ -532,18 +532,110 @@ stock_logs(           -- 库存流水：每次入库/出库一行，统计页的
 
 ## 部署到 HA
 
+### 先确认你的 HA 是哪种装法
+
+| 装法 | 能装加载项吗 | 怎么装 |
+|---|---|---|
+| HA OS（官方镜像烧到盒子/虚拟机） | ✅ | 本地加载项目录（本文主路径） |
+| HA Supervised（Debian 上装 supervisor） | ✅ | 同上，`/addons` 实际在 `/usr/share/hassio/addons` |
+| HA Container（纯 docker，无 supervisor） | ❌ | 跳过本文，直接用最后的「纯 Docker 运行」 |
+
+判断方法：左侧栏有「设置 → 加载项」就是前两种；没有就只有容器。
+
+### 1. 打包
+
 ```bash
-cd frontend && npm run build          # 必须先出 dist
-cd .. && bash scripts/pack-addon.sh   # 生成 .build/addon
+cd frontend && npm run build          # 必须先出 dist，pack 脚本会检查
+cd .. && bash scripts/pack-addon.sh   # 生成 .build/addon（约 900KB）
 ```
 
-把 `.build/addon` 复制到 HA 的 `/addons/expiry_keeper_v2`，然后：
+脚本只拷必要文件（`config.yaml`、`Dockerfile`、`.dockerignore`、`backend/` 去掉 `.venv` 和 `data`、`frontend/dist`），
+所以 HA 上是**从源码构建**，不是在你这台电脑构建。
 
-1. 设置 → 加载项 → 加载项商店 → 右上角 ⋮ → **检查更新**
-2. 本地加载项出现「保质期管家」→ 安装 → 启动
-3. 反代把 `expiry.你的域名` 指到 `HA:8100`，用这个地址访问并「添加到主屏幕」
+### 2. 把目录放进 HA 的 `/addons`
 
-加载项内会自动用 `SUPERVISOR_TOKEN` 访问 HA，不需要手填长期令牌；只有在 HA 之外单独运行时才需要配 `HA_URL` + `HA_TOKEN`。
+`.build/addon` 里的内容要落到 HA 的 `/addons/expiry_keeper_v2/`（文件夹名随意，`slug` 才是身份）。
+`/addons` 不在共享目录里，得用下面任一种方式进去：
+
+**方式 A：Samba（Windows 最省事）**
+
+1. 加载项商店装 **Samba share** → 配置里把 `addons` 加进允许的目录，保存后启动
+2. 资源管理器打开 `\\<HA地址>\addons`（首次要输 HA 的账号密码）
+3. 新建文件夹 `expiry_keeper_v2`，把 `.build/addon` 里的**所有内容**（不是这个文件夹本身）拷进去
+
+**方式 B：SSH**
+
+装 **Advanced SSH & Web Terminal**，关掉保护模式，然后：
+
+```bash
+mkdir -p /addons/expiry_keeper_v2
+# 在电脑上执行（your-user 换成 HA 用户名）
+scp -r .build/addon/* your-user@<HA地址>:/addons/expiry_keeper_v2/
+```
+
+目录正确的话，`/addons/expiry_keeper_v2/config.yaml` 和 `Dockerfile` 应该在同级。
+
+> 这个仓库现在是**私有**的，不能加进「加载项仓库」——HA 拉 `repository.yaml` 时没有你的 GitHub 凭证，
+> 会直接报找不到。想让它出现在商店里自动更新，得把仓库转公开、根目录加一个 `repository.yaml`，
+> 并在 CI 里预构建镜像推到 ghcr（`config.yaml` 加 `image:`），否则每次更新都要在 HA 上重新构建。
+
+### 3. 安装并启动
+
+1. 设置 → 加载项 → 加载项商店 → 右上角 ⋮ → **检查更新**（不点这一步看不到新目录）
+2. 页面底部「本地加载项」出现「保质期管家」→ 点进去 → **安装**
+3. 第一次安装要现场构建镜像：拉 `python:3.13-slim` + 装两个依赖，树莓派上大约 2–5 分钟，期间日志会滚动
+4. 启动。状态变绿、日志出现 `started ... "ha": true` 就成了
+
+### 4. 访问
+
+- 加载项页面右上角 **打开 Web UI** → `http://<HA地址>:8100`
+- 手机用同一个地址，Safari/Chrome 里「添加到主屏幕」当 App 用（PWA 需要 HTTPS 才能装，
+  局域网 http 也能用，只是没有离线缓存）
+- 想用域名：反代把 `expiry.你的域名` 指到 `<HA地址>:8100`，注意 WebSocket 不需要、但要允许大响应体（导入 JSON）
+
+**为什么不用 ingress**：前端是 `createWebHistory` + 绝对资源路径（`/assets/...`），挂在
+`/api/hassio_ingress/<token>/` 下会去请求 HA 根路径的资源，结果是白屏；PWA 的 scope 也对不上。
+所以 `config.yaml` 里 `ingress: false` + `webui` 直连端口。硬要 ingress 的话，得把 vite `base`
+改成相对路径并把路由换成 hash 模式，改动不小、收益不大。
+
+### 5. 数据在哪、怎么搬家
+
+| 内容 | 加载项内路径 | 说明 |
+|---|---|---|
+| 数据库 | `/data/expiry.db` | `/data` 是 HA 的持久卷，升级镜像不丢 |
+| 商品图片 | `/data/media/` | 图片字节不进数据库 |
+| 自动备份 | `/data/backup/` | 每次导入前留 5 份快照 |
+
+从本地开发环境搬到 HA：设置 → 导出（version 6 的 JSON）→ HA 里导入。
+**JSON 只带图片路径、不带字节**，图片要另拷 `/data/media/`，否则商品显示成没图。
+
+### 6. 升级
+
+改 `config.yaml` 的 `version`（比如 `0.1.0` → `0.1.1`，不改版本号 HA 不认新构建）→ 重新 `pack-addon.sh`
+→ 覆盖 `/addons/expiry_keeper_v2` → 加载项页面「检查更新」→ 更新。
+数据库结构变更由 `db.py` 的 `_MIGRATIONS` 在启动时自动补列，不需要手动 SQL。
+
+### 纯 Docker 运行（没有 supervisor 的情况）
+
+```bash
+cd E:/tools/guoqila
+docker build -t expiry-keeper:0.1.0 .build/addon
+docker run -d --name expiry --restart unless-stopped \
+  -p 8100:8100 -v /srv/expiry-data:/data expiry-keeper:0.1.0
+```
+
+这种跑法拿不到 `SUPERVISOR_TOKEN`，HA 传感器推不上去，要在加载项配置里手动填 `ha_url`
+（`http://<HA地址>:8123`）和长期访问令牌 `ha_token`。加载项方式不需要填。
+
+### 装不上时先看这几处
+
+| 现象 | 原因 |
+|---|---|
+| 加载项商店里没有「保质期管家」 | 没点「检查更新」；或目录层级错了（`/addons/x/x/config.yaml` 多套了一层） |
+| 构建失败卡在拉镜像 | HA 连不上 Docker Hub，`Dockerfile` 已换 DaoCloud；换源就改 `config.yaml` 的 `build.args.BUILD_FROM` |
+| 启动报端口占用 | 宿主 8100 被别的服务占了，改 `ports` 两边端口号 |
+| 打开是白屏 | 走了 ingress；用 `:8100` 直连，或反代时不要加路径前缀 |
+| 状态反复重启 | 看加载项日志最后几行，`/data` 权限或 SQLite 打不开居多 |
 
 ---
 

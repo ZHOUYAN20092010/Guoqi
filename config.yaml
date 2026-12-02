@@ -13,7 +13,7 @@ watchdog: http://[HOST]:[PORT:8100]/health
 ports:
   8100/tcp: 8100
 ports_description:
-  8100/tcp: Web 入口（建议反代到独立子域名，不要默认走 ingress）
+  8100/tcp: Web 入口（手机和电脑都走这个端口，建议反代到独立子域名）
 options:
   soon_days: 3
   ha_url: ""
@@ -25,7 +25,9 @@ schema:
 build:
   args:
     BUILD_FROM: docker.m.daocloud.io/library/python:3.13-slim
-ingress: true
-ingress_port: 8100
-panel_icon: mdi:calendar-clock
-panel_title: 保质期
+
+# 不用 ingress：前端是 createWebHistory + 绝对资源路径（/assets/...），
+# 挂在 /api/hassio_ingress/<token>/ 下会白屏，PWA 的 scope 也对不上。
+# 改用 webui 直连端口，加载项页面上的「打开 Web UI」按钮会指到这里。
+ingress: false
+webui: http://[HOST]:[PORT:8100]
