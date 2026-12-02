@@ -15,6 +15,7 @@
 import { computed, onMounted, ref } from 'vue'
 
 import { api } from '@/api/client'
+import { assetUrl } from '@/utils/base'
 import type { Sku } from '@/types'
 
 const skus = ref<Sku[]>([])
@@ -140,7 +141,7 @@ function print() {
             <div v-for="s in pickedSkus" :key="s.id" class="label">
               <img
                 class="label-qr"
-                :src="`/api/skus/${s.id}/qr.svg?v=${encodeURIComponent(s.updated_at)}`"
+                :src="assetUrl(`/api/skus/${s.id}/qr.svg?v=${encodeURIComponent(s.updated_at)}`)"
                 :alt="s.code"
                 loading="lazy"
               />

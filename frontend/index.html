@@ -2,14 +2,21 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <!--
+      所有资源都是相对路径（./assets/…），靠这个 base 决定它们相对谁解析：
+      - 直连 8100 / 独立域名：后端原样返回 "/"，深层路由刷新也不会找错目录
+      - HA ingress：后端会把这个 href 换成 /api/hassio_ingress/<token>/
+      必须放在第一个，晚于任何相对 URL 就不生效了。
+    -->
+    <base href="/" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0f172a" />
     <meta name="description" content="食物与物品保质期管理" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="保质期" />
-    <link rel="apple-touch-icon" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="./icon.svg" />
     <title>保质期管家</title>
   </head>
   <body>

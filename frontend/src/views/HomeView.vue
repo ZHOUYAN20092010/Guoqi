@@ -16,6 +16,7 @@ import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
+import { assetUrl } from '@/utils/base'
 import { useItemsStore } from '@/stores/items'
 import type { FilterKey, Item, Stats } from '@/types'
 
@@ -282,7 +283,7 @@ function dueClass(item: Item): string {
             <img
               v-if="item.image"
               class="item-thumb item-thumb-lg"
-              :src="item.image"
+              :src="assetUrl(item.image)"
               :alt="`${item.name} 的图片`"
               loading="lazy"
             />

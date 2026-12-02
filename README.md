@@ -588,19 +588,45 @@ scp -r .build/addon/* your-user@<HA地址>:/addons/expiry_keeper_v2/
 
 ### 4. 访问
 
-- 加载项页面右上角 **打开 Web UI** → `http://<HA地址>:8100`
-- 手机用同一个地址，Safari/Chrome 里「添加到主屏幕」当 App 用（PWA 需要 HTTPS 才能装，
-  局域网 http 也能用，只是没有离线缓存）
-- 想用域名：反代把 `expiry.你的域名` 指到 `<HA地址>:8100`，注意 WebSocket 不需要、但要允许大响应体（导入 JSON）
+加载项起来后有三种入口，用的是同一份前端和同一个库：
 
-> 这个端口是**独立端口**，不会跟着 HA 自己的域名一起暴露。如果你的反代（或 DDNS 端口映射）
-> 只把 443 转到 HA 的 80/8123，那外网访问 `:8100` 会直接连不上——需要在反代里**再加一条**
-> 指向 `HA:8100` 的规则，或者用同一域名下的 `/expiry` 路径前缀转发（前端需相应调整 `base`）。
+| 入口 | 地址 | 特点 |
+|---|---|---|
+| **HA 左侧栏**（推荐） | 侧栏里点「保质期」 | 直接嵌在 HA 里，不弹新窗口、不占额外域名 |
+| 加载项页面按钮 | 加载项详情 → 打开 Web UI | 同上，走 ingress |
+| 直连 | `http://<HA地址>:8100` / 反向代理域名 | 唯一能装 PWA、能正常调摄像头扫码的入口 |
 
-**为什么不用 ingress**：前端是 `createWebHistory` + 绝对资源路径（`/assets/...`），挂在
-`/api/hassio_ingress/<token>/` 下会去请求 HA 根路径的资源，结果是白屏；PWA 的 scope 也对不上。
-所以 `config.yaml` 里 `ingress: false` + `webui` 直连端口。硬要 ingress 的话，得把 vite `base`
-改成相对路径并把路由换成 hash 模式，改动不小、收益不大。
+**左侧栏那一项**是运行时开关，不在 `config.yaml` 里：加载项详情页有「在侧边栏显示」开关，
+打开即可；命令行等价于
+
+```bash
+curl -X POST -H "Authorization: Bearer $SUPERVISOR_TOKEN" \
+     -H 'Content-Type: application/json' -d '{"ingress_panel":true}' \
+     http://supervisor/addons/local_expiry_keeper_v2/options
+```
+
+> 注意：`config.yaml` 里写 `panel_icon` / `panel_title` 在 Supervisor 2026.11 上会被忽略
+> （info 里连字段都不返回），只有上面的 `ingress_panel` 有效。所以侧栏用的是加载项的默认图标。
+
+### 4.1 ingress 是怎么打通的（这几处必须同时成立）
+
+HA 的 ingress 会把页面挂在 `/api/hassio_ingress/<token>/` 下，并且**把这个前缀原样转发**给加载项。
+任何一处没处理就白屏或 502：
+
+| 位置 | 做了什么 | 不做会怎样 |
+|---|---|---|
+| `vite.config.ts` | `base: './'`，资源变相对路径 | 去 HA 根找 `/assets/x.js` → 404 → 白屏 |
+| `index.html` + `backend/app.py` | `<base href="/">`，后端按 `X-Ingress-Path` 请求头把它换成带前缀的 | `/item/3` 刷新时资源解析到 `/item/assets/` → 404 |
+| `backend/app.py` `IngressRouter` | 路由匹配前剥掉前缀 | `/api/items` 匹配不到，掉进 SPA fallback 返回 HTML，前端当 JSON 解析报错 |
+| `src/utils/base.ts` | API 请求、图片、二维码地址统一补前缀 | 请求打到 HA Core 上 404，页面「能打开但全是空的」 |
+| `config.yaml` `ingress_port: 8100` | Supervisor 默认转发到 8099 | **502 Bad Gateway** |
+
+`src/main.ts` 在 ingress 下不注册 Service Worker：ingress 的 scope 带临时 token，
+容器一重启 token 就变，缓存的页面全部失效，还会和 HA 自己的缓存打架。
+直连和独立域名照常注册 PWA。
+
+**为什么不用 webui 只写一个按钮**：Supervisor 只要看到 `webui` 就把 `ingress_panel` 置 false，
+侧栏不会出现入口。现在的配置把 `webui` 删掉了，直连地址依然可用，只是加载项页面不额外给按钮。
 
 ### 5. 数据在哪、怎么搬家
 
@@ -673,29 +699,30 @@ docker run -d --name expiry --restart unless-stopped \
 | 打开是白屏 | 走了 ingress；用 `:8100` 直连，或反代时不要加路径前缀 |
 | 状态反复重启 | 看加载项日志最后几行，`/data` 权限或 SQLite 打不开居多 |
 
-### 在 HA 的 Home 仪表盘里嵌入整个 App
+### 备选：在 Home 仪表盘里再放一个 iframe 视图
 
-`scripts/ha_expiry_view.json` 是一份可直接用的 Lovelace 视图配置：**整个 App 通过 iframe 嵌进
-`Home` 仪表盘**（`url_path: home-pad`），入库、出库、统计、扫码、设置都在同一个页面里，不用跳转。
-视图类型是 `panel`（单卡铺满），和其余视图共用 `theme: Liquid Glass` 与同一张渐变背景。
+左侧栏入口已经能满足「在 HA 里直接打开」，这一节只在你还想在 `Home` 仪表盘
+（`url_path: home-pad`）里再放一张卡片时用。`scripts/ha_expiry_view.json` 就是那份配置：
+`panel` 单卡铺满，`custom:mod-card` 包一个 `type: iframe`，指向独立域名。
 
-**前置条件：App 必须有一个 HTTPS 入口。**
-
-HA 自己是 http（`http://<HA>:8100`），而公网访问 HA 是 https。浏览器不允许 https 页面里嵌 http 的
-iframe（混合内容），所以要给加载项单独一条反代：
+**前置条件：App 必须有一个 HTTPS 入口**。HA 公网是 https，浏览器不允许 https 页面里嵌 http 的
+iframe（混合内容），所以要单独一条反代：
 
 | 项 | 值 |
 |---|---|
 | 域名 | `guoqila.kooldns.cn`（任意子域名，证书用现有 `*.kooldns.cn`） |
 | 上游 | `http://192.168.50.5:8100` |
-| 路径 | 转发到 `/`，**不要加前缀**（前端用绝对资源路径） |
+| 路径 | 转发到 `/`，**不要加前缀** |
 | `X-Frame-Options` | **不要加**。跨子域算不同源，`SAMEORIGIN` 会让 iframe 直接白屏 |
 | 上传大小 | ≥ 20MB（传商品照片） |
 
-加载项本身不发送 `X-Frame-Options` / CSP，所以只要反代不额外加头就能嵌。
-
 **怎么放进去**：打开 Home 仪表盘 → 右上角「编辑仪表盘」→ 右上角 ⋮ →「原始配置编辑器」，
 把 JSON 对象粘到 `views: [...]` 末尾（前一项补逗号），保存。URL 是 `/home-pad/expiry`。
+
+两个入口并存不会冲突，只是重复。只想要侧栏的话，把 `views` 里 `path: expiry` 那一项删掉即可。
+
+> iframe 里调摄像头在 iOS Safari / HA App 上大概率被拦，扫码要走直连地址；
+> ingress 面板同理（HA App 的 WebView 对 `getUserMedia` 限制更严）。
 
 ### 手机 / 平板 / 桌面的排列差异
 

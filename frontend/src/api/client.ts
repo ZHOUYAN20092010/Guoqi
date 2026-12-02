@@ -1,6 +1,7 @@
 /**
  * 类型化 fetch 封装。
- * - Base URL 走 VITE_API_BASE，本地开发留空由 Vite proxy 转发到 8100
+ * - Base URL：VITE_API_BASE（构建时写死）→ ingress 前缀（运行时探测）→ 空
+ *   本地开发留空，由 Vite proxy 转发到 8100；HA ingress 面板下自动补前缀
  * - 只重试**读**请求：GET 重发几次结果都一样，但 POST「新建条目」重发
  *   可能真的建出两条（网关超时、响应丢了，服务端其实已经写进去了）
  * - 4xx 不重试；502/503/504 / 网络错误最多重试 3 次（指数退避）
@@ -10,7 +11,11 @@
  * 【调重试策略】改 RETRYABLE 集合和 retries 默认值。
  * 【加认证】在这里统一往 headers 里塞令牌，不要散落在各页面。
  */
-const BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '')
+import { INGRESS_PREFIX } from '@/utils/base'
+
+const BASE = (
+  import.meta.env.VITE_API_BASE || INGRESS_PREFIX || ''
+).replace(/\/$/, '')
 
 export class ApiError extends Error {
   readonly status: number

@@ -17,6 +17,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
+import { assetUrl } from '@/utils/base'
 import { brandCategoryOptions, dateStr, daysLeft, unitOptions } from '@/data/options'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useItemsStore } from '@/stores/items'
@@ -87,7 +88,7 @@ const { pending: leavePending, stay: cancelLeave, leave: confirmLeave } = guard
 const qrUrl = computed(() => {
   if (!sku.value) return ''
   const version = encodeURIComponent(sku.value.updated_at)
-  return `/api/skus/${sku.value.id}/qr.svg?v=${version}`
+  return assetUrl(`/api/skus/${sku.value.id}/qr.svg?v=${version}`)
 })
 
 /** 保质期天数的实时提示：让用户知道入库时会算成哪天到期 */
@@ -632,7 +633,7 @@ function goBack() {
               aria-label="更换主图"
               @click="pickImage"
             >
-              <img :src="form.image" alt="商品主图" />
+              <img :src="assetUrl(form.image)" alt="商品主图" />
               <span v-if="imageBusy" class="image-mask">上传中…</span>
             </button>
             <button

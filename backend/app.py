@@ -107,6 +107,49 @@ async def error_middleware(
         return web.json_response({"error": "服务器内部错误"}, status=500)
 
 
+def ingress_prefix_of(request: web.Request) -> str:
+    """
+    当前请求的 ingress 前缀，直连时返回空串。
+
+    Supervisor 把面板请求原样转发给加载项，路径前面会挂着
+    /api/hassio_ingress/<token>，同时用 X-Ingress-Path 头把这段也告诉加载项。
+    token 每次重启容器都会重新生成，所以只能从请求里读，不能写死。
+    """
+    prefix = request.headers.get("X-Ingress-Path", "").rstrip("/")
+    # 这段会被拼进 HTML 的 <base href>，只接受干净的路径形态
+    if not prefix.startswith("/") or any(c in prefix for c in '<>"\' \t\r\n'):
+        return ""
+    return prefix
+
+
+def strip_ingress_prefix(request: web.Request) -> str:
+    """把 request.path 上的 ingress 前缀去掉，得到加载项自己能理解的路径。"""
+    prefix = ingress_prefix_of(request)
+    path = request.path
+    if prefix and (path == prefix or path.startswith(prefix + "/")):
+        return path[len(prefix):] or "/"
+    return path
+
+
+class IngressRouter(web.UrlDispatcher):
+    """
+    匹配路由前先剥掉 ingress 前缀。
+
+    不做这一步，/api/hassio_ingress/<token>/api/items 这种请求就匹配不到
+    /api/items，会掉进 SPA catch-all 返回一段 HTML，前端拿它当 JSON 解析直接报错；
+    静态文件同理，/assets/x.js 会被当成不存在的文件而回 index.html → 白屏。
+
+    在 router 层剥而不是用路径重写中间件：aiohttp 的中间件跑在路由匹配之后，
+    改 request.rel_url 已经来不及影响匹配结果了。
+    """
+
+    async def resolve(self, request: web.Request) -> Any:  # type: ignore[override]
+        prefix = ingress_prefix_of(request)
+        if prefix and (request.path == prefix or request.path.startswith(prefix + "/")):
+            request = request.clone(rel_url=request.rel_url.with_path(strip_ingress_prefix(request)))
+        return await super().resolve(request)
+
+
 @web.middleware
 async def access_log(request: web.Request, handler: Any) -> web.StreamResponse:
     """
@@ -149,7 +192,9 @@ async def cache_middleware(request: web.Request, handler: Any) -> web.StreamResp
     """
     response = await handler(request)
     if request.method == "GET" and response.status in (200, 304):
-        path = request.path
+        # ingress 下 request.path 带着 /api/hassio_ingress/<token> 前缀，
+        # 不剥掉的话这两条规则永远匹配不上，静态资源就退化成每次回源。
+        path = strip_ingress_prefix(request)
         if path.startswith("/assets/"):
             response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
         elif path.startswith("/media/"):
@@ -201,11 +246,31 @@ def _setup_static(app: web.Application, static_dir: str) -> None:
         return
 
     root_resolved = root.resolve()
+    # 只读一次：index.html 每次请求都从磁盘读太浪费，内容又是构建死的
+    index_html = index.read_text(encoding="utf-8")
 
-    async def index_handler(_: web.Request) -> web.StreamResponse:
+    def index_response(request: web.Request) -> web.Response:
+        """
+        返回 index.html，并把 <base href> 换成当前入口的前缀。
+
+        资源在 index.html 里都是相对路径（./assets/…），靠 base 决定相对谁解析：
+        直连时是 "/"，ingress 面板下必须是 /api/hassio_ingress/<token>/，
+        否则深层路由（/item/1）刷新时会去 HA Core 的 /item/assets/ 找文件。
+        """
+        html = index_html
+        prefix = ingress_prefix_of(request)
+        if prefix:
+            html = html.replace('<base href="/"', f'<base href="{prefix}/"', 1)
         # index.html 不能缓存：它里面写死了当前构建的 JS/CSS 哈希名，
         # 缓存住就永远指向旧文件，更新后白屏。
-        return web.FileResponse(index, headers={"Cache-Control": "no-cache"})
+        return web.Response(
+            text=html,
+            content_type="text/html",
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    async def index_handler(request: web.Request) -> web.StreamResponse:
+        return index_response(request)
 
     async def spa_handler(request: web.Request) -> web.StreamResponse:
         tail = request.match_info.get("tail", "")
@@ -215,7 +280,7 @@ def _setup_static(app: web.Application, static_dir: str) -> None:
         # 防目录穿越：解析后的路径必须仍在 dist 内
         if root_resolved in candidate.parents and candidate.is_file():
             return web.FileResponse(candidate)
-        return web.FileResponse(index, headers={"Cache-Control": "no-cache"})
+        return index_response(request)
 
     app.router.add_get("/", index_handler)
     app.router.add_get("/{tail:.*}", spa_handler)
@@ -272,6 +337,9 @@ def create_app(cfg: config.Config) -> web.Application:
     except Exception:  # noqa: BLE001
         log.exception("startup cleanup failed")
     app = web.Application(
+        # 自定义 router：ingress 面板的请求路径带 /api/hassio_ingress/<token> 前缀，
+        # 在匹配前剥掉，路由表才能只写一份（详见 IngressRouter 的说明）。
+        router=IngressRouter(),
         # 顺序（第一个在最外层）：访问日志 → CORS → 错误翻译 → 缓存头 → handler。
         #
         # 错误翻译必须放在访问日志**里面**：它在内层把异常变成 4xx JSON 之后，

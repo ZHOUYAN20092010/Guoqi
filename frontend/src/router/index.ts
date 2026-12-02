@@ -8,8 +8,12 @@
  */
 import { createRouter, createWebHistory } from 'vue-router'
 
+import { INGRESS_PREFIX } from '@/utils/base'
+
 const router = createRouter({
-  history: createWebHistory(),
+  // ingress 面板下页面前缀是 /api/hassio_ingress/<token>，
+  // 路由 base 必须跟着走，否则点一下 tab 就跳到 HA Core 的路径上去了。
+  history: createWebHistory(INGRESS_PREFIX || '/'),
   routes: [
     {
       path: '/',

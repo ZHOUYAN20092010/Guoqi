@@ -25,6 +25,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 
 import { api } from '@/api/client'
+import { assetUrl } from '@/utils/base'
 import { daysLeft } from '@/data/options'
 import { useItemsStore } from '@/stores/items'
 import type { BulkTagResult, Sku, Tag } from '@/types'
@@ -359,7 +360,7 @@ async function applyTag(tag: Tag) {
             <img
               v-if="s.image"
               class="item-thumb item-thumb-lg"
-              :src="s.image"
+              :src="assetUrl(s.image)"
               :alt="`${s.name} 的图片`"
               loading="lazy"
             />

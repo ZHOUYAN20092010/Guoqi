@@ -1,5 +1,5 @@
 name: 保质期管家
-version: "0.1.4"
+version: "0.1.7"
 slug: expiry_keeper_v2
 description: 食物与物品保质期管理（Vue 3 PWA + aiohttp + SQLite）
 arch:
@@ -30,8 +30,18 @@ build:
   args:
     BUILD_FROM: docker.m.daocloud.io/library/python:3.13-slim
 
-# 不用 ingress：前端是 createWebHistory + 绝对资源路径（/assets/...），
-# 挂在 /api/hassio_ingress/<token>/ 下会白屏，PWA 的 scope 也对不上。
-# 改用 webui 直连端口，加载项页面上的「打开 Web UI」按钮会指到这里。
-ingress: false
-webui: http://[HOST]:[PORT:8100]
+# 走 ingress：页面直接嵌在 HA 里打开，不弹新窗口，并且出现在左侧栏。
+# 前端为此做了三件事（缺一个就白屏）：资源改相对路径 + <base href> 由后端按
+# X-Ingress-Path 注入 + 所有请求和图片地址补 ingress 前缀（见 src/utils/base.ts）。
+# 加上下面这条 ingress_port，一共四处，少哪处会出什么错见 README「4.1」。
+#
+# 不要再写 webui：Supervisor 只要看到 webui 就把 ingress_panel 置 false，
+# 侧栏不会出现入口（实测 info 里 ingress_panel=False、连 panel_icon 都不返回）。
+# 直连地址 8100 和 guoqila.kooldns.cn 仍然可用，只是不在加载项页面给按钮。
+ingress: true
+# Supervisor 的 ingress 默认转发到 8099，应用监听的是 8100，不声明这个就 502 Bad Gateway。
+ingress_port: 8100
+# 下面两行在 Supervisor 2026.11 上不生效（info 里不返回这两个字段），
+# 侧栏图标/标题会退回加载项默认值。留着是为了兼容老版本，别指望改了就有变化。
+panel_icon: mdi:food-apple-outline
+panel_title: 保质期
