@@ -536,16 +536,21 @@ def sku_stock(conn: sqlite3.Connection, sku_id: int) -> float:
     return float(row[0])
 
 
-def sku_batches(conn: sqlite3.Connection, sku_id: int) -> list[dict[str, Any]]:
+def sku_batches(
+    conn: sqlite3.Connection, sku_id: int, only_active: bool = True
+) -> list[dict[str, Any]]:
     """
-    该商品的在库批次，按先到期先出（FEFO）排好：有日期的按日期升序，没日期的沉底。
+    该商品的批次，按先到期先出（FEFO）排好：有日期的按日期升序，没日期的沉底。
     出库直接按这个顺序扣，不用再排一次。
+
+    only_active=False 时连吃掉/扔掉的批次也返回——编辑页按添加时间给批次编号、
+    每批单独改状态，历史批次也得在列表里占一个号，不然编号会跳。
     """
-    rows = conn.execute(
-        "SELECT * FROM items WHERE sku_id = ? AND status = 'active'"
-        " ORDER BY CASE WHEN expire_on = '' THEN 1 ELSE 0 END, expire_on ASC, id ASC",
-        (sku_id,),
-    )
+    sql = "SELECT * FROM items WHERE sku_id = ?"
+    if only_active:
+        sql += " AND status = 'active'"
+    sql += " ORDER BY CASE WHEN expire_on = '' THEN 1 ELSE 0 END, expire_on ASC, id ASC"
+    rows = conn.execute(sql, (sku_id,))
     return [dict(row) for row in rows]
 
 

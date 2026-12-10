@@ -344,8 +344,10 @@ async def sku_suggest(request: web.Request) -> web.Response:
 
 
 async def get_sku(request: web.Request) -> web.Response:
-    """GET /api/skus/{id} —— 编辑页回填。"""
-    return web.json_response(service.get_sku(_cfg(request), _sku_id(request)))
+    """GET /api/skus/{id} —— 编辑页回填。?batches=all 时连吃掉/扔掉的批次一起返回。"""
+    return web.json_response(
+        service.get_sku(_cfg(request), _sku_id(request), request.query.get("batches") == "all")
+    )
 
 
 async def find_sku(request: web.Request) -> web.Response:

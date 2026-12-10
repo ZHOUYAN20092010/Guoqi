@@ -101,19 +101,44 @@ const ingredientGroups = computed(() => {
 })
 
 // ---------------------------------------------------------------------------
-// 同名商品的其他批次
+// 批次列表（含当前批）
 // ---------------------------------------------------------------------------
 //
-// 商品录入现在按名称归并到同一商品档案（后端 create_item 里做），每次录入各算
-// 一批、日期各自独立。这里在编辑页把「同一商品的其他在库批次」列出来：
-// 用户改这一批的日期时，能一眼看到之前几批什么时候买的、什么时候到期，
-// 不再是一堆同名条目各说各话。点某批直接切过去编辑那一条。
+// 商品录入按名称归并到同一商品档案（后端 create_item 里做），每次录入各算
+// 一批、日期各自独立。编辑页把该商品的全部批次列出来（包括正在编辑的这条，
+// 漏了当前批用户就会觉得"明明录了三批只显示两批"），按添加时间编上批次1、
+// 批次2……最早买的是批次1。每批右侧直接改状态、下面画自己的进度条。
 //
-// 已有档案的批次走 /api/skus/{id}（返回 items，按先到期先出排好）；
-// 没有档案的老散装数据（sku_id=0）按名称粗查 /api/items?q=。
-const siblingBatches = ref<Item[]>([])
-const siblingSku = ref<{ id: number; name: string } | null>(null)
-const siblingLoading = ref(false)
+// 已有档案的批次走 /api/skus/{id}?batches=all（连吃掉/扔掉的历史批也带上，
+// 不然中间吃掉一批编号就断了）；没有档案的老散装数据（sku_id=0）按名称粗查
+// /api/items?filter=all，前端再按名称精确滤一遍。
+const batches = ref<Item[]>([])
+const batchSku = ref<{ id: number; name: string } | null>(null)
+const batchLoading = ref(false)
+/** 正在改状态的批次 id，胶囊上禁用防止连点 */
+const batchStatusBusy = ref(0)
+
+interface BatchRow extends Item {
+  /** 按添加时间排出来的批次号，从 1 起 */
+  no: number
+}
+
+/** 添加日期口径：老数据没记 added_on 就退回 created_at 的日期部分 */
+function batchAdded(item: Item): string {
+  return item.added_on || item.created_at.slice(0, 10)
+}
+
+/** 全部批次按添加时间升序编号；同一天买的按 id 稳定排序 */
+const batchRows = computed<BatchRow[]>(() =>
+  [...batches.value]
+    .sort((a, b) => {
+      const da = batchAdded(a)
+      const db = batchAdded(b)
+      if (da !== db) return da < db ? -1 : 1
+      return a.id - b.id
+    })
+    .map((b, i) => ({ ...b, no: i + 1 })),
+)
 
 /** 2026-12-15 → 12-15，和商品档案页同款 */
 function fmtMD(iso: string): string {
@@ -130,27 +155,27 @@ function batchLeft(expireOn: string): string {
   return `还剩 ${days} 天`
 }
 
-async function loadSiblings(item: Item) {
-  siblingBatches.value = []
-  siblingSku.value = null
+async function loadBatches(item: Item) {
+  batches.value = []
+  batchSku.value = null
   if (!item.name) return
-  siblingLoading.value = true
+  batchLoading.value = true
   try {
     if (item.sku_id > 0) {
       const sku = await api.get<{ id: number; name: string; items?: Item[] }>(
-        `/api/skus/${item.sku_id}`,
+        `/api/skus/${item.sku_id}?batches=all`,
       )
-      siblingSku.value = { id: sku.id, name: sku.name }
-      siblingBatches.value = (sku.items ?? []).filter((b) => b.id !== item.id)
+      batchSku.value = { id: sku.id, name: sku.name }
+      batches.value = sku.items ?? []
     } else {
-      // 老散装数据没有档案：按名称查，前端滤掉自己和已消耗/扔掉的批次
-      const all = await api.get<Item[]>(`/api/items?filter=active&q=${encodeURIComponent(item.name)}`)
-      siblingBatches.value = all.filter((b) => b.id !== item.id && b.name === item.name)
+      // 老散装数据没有档案：按名称查（filter=all 连吃掉/扔掉也拉），再精确滤同名
+      const all = await api.get<Item[]>(`/api/items?filter=all&q=${encodeURIComponent(item.name)}`)
+      batches.value = all.filter((b) => b.name === item.name)
     }
   } catch {
     // 辅助信息，拉不到就当没有，别挡住主表单
   } finally {
-    siblingLoading.value = false
+    batchLoading.value = false
   }
 }
 
@@ -158,6 +183,31 @@ async function loadSiblings(item: Item) {
 async function editBatch(batch: Item) {
   guard.markClean()
   await router.replace(`/item/${batch.id}`)
+}
+
+/** 批次右侧的状态胶囊：当前批跟着主表单走（点保存才落库），其它批点了立即生效 */
+function setBatchStatus(row: BatchRow, status: ItemStatus) {
+  if (row.id === itemId.value) {
+    form.status = status
+    return
+  }
+  if (batchStatusBusy.value) return
+  batchStatusBusy.value = row.id
+  error.value = ''
+  api
+    .patch<Item>(`/api/items/${row.id}`, { status })
+    .then((updated) => {
+      // 原地替换这一条，不整表重拉，避免列表闪一下
+      const i = batches.value.findIndex((b) => b.id === row.id)
+      if (i >= 0) batches.value[i] = updated
+      flash(`批次${row.no}已改为「${statusTabs.find((s) => s.key === status)?.label ?? status}」`)
+    })
+    .catch((e) => {
+      error.value = e instanceof Error ? e.message : '状态修改失败'
+    })
+    .finally(() => {
+      batchStatusBusy.value = 0
+    })
 }
 
 /**
@@ -269,8 +319,8 @@ async function loadItem(id: number) {
     dateMode.value = item.produced_on ? 'range' : 'expire'
     if (item.created_at) baseStart.value = item.created_at.slice(0, 10)
     barcodeOpen.value = Boolean(item.barcode)
-    // 同商品还有哪些批次，编辑时并排给用户看（辅助信息，失败不影响主表单）
-    void loadSiblings(item)
+    // 该商品全部批次（含当前批），编辑时并排给用户看（辅助信息，失败不影响主表单）
+    void loadBatches(item)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载失败'
   } finally {
@@ -743,48 +793,82 @@ function goBack() {
         </div>
       </section>
 
-      <!-- 同一商品的其它在库批次：每批的购买日 / 到期日各自列清，点一下切过去编辑。
-           日期是「按批次」混不到一起的： grocery 多次买同一件，就该有多行。 -->
-      <section v-if="isEdit && siblingBatches.length" class="form-section">
+      <!-- 该商品的全部批次（含正在编辑的这条）：按添加时间编号，最早买的是批次1。
+           每批右侧直接改状态，下面画这一批自己的进度条。点其它批切过去编辑。 -->
+      <section v-if="isEdit && batchRows.length" class="form-section">
         <h2 class="form-section-title">
-          同商品的其它批次
-          <span class="sibling-count">{{ siblingBatches.length }}</span>
+          批次
+          <span class="sibling-count">{{ batchRows.length }}</span>
         </h2>
         <div class="form-group">
           <p class="field-hint sibling-hint">
-            都是「{{ siblingSku?.name || form.name }}」；各批日期独立，点一行切过去改那一批。
+            「{{ batchSku?.name || form.name }}」共 {{ batchRows.length }} 批，按添加时间编号；
+            每批状态、进度各自独立，点其它批切过去改那一批。
           </p>
           <div class="batch-list">
-            <button
-              v-for="batch in siblingBatches"
-              :key="batch.id"
-              class="batch batch-link"
-              type="button"
-              @click="editBatch(batch)"
+            <div
+              v-for="row in batchRows"
+              :key="row.id"
+              class="batch batch-card"
+              :class="{ 'is-current': row.id === itemId }"
             >
-              <span class="batch-main">
-                <span class="batch-expire">
-                  <span v-if="batch.note" class="batch-name">{{ batch.note }}</span>
-                  <span v-else>{{ batch.expire_on ? `${fmtMD(batch.expire_on)} 到期` : '未标到期' }}</span>
-                </span>
-                <span class="batch-sub">
-                  <template v-if="batch.note">
-                    {{ batch.expire_on ? `${fmtMD(batch.expire_on)} 到期` : '未标到期' }}
-                  </template>
-                  <template v-else>
-                    {{ batch.added_on ? `${fmtMD(batch.added_on)} 买` : '没记购买日' }}
-                  </template>
-                  · {{ batch.qty }} {{ batch.unit }}
-                  <template v-if="batch.produced_on"> · 生产 {{ fmtMD(batch.produced_on) }}</template>
-                </span>
-              </span>
-              <span class="batch-left">{{ batchLeft(batch.expire_on) }}</span>
-            </button>
+              <div class="batch-row">
+                <!-- 当前批不可点（就在编辑它）；其它批整块可点切过去。
+                     多选态不能用 RouterLink 是同理：button 里不能再套按钮，所以
+                     主块用 component 动态渲染，状态胶囊是它的兄弟节点。 -->
+                <component
+                  :is="row.id === itemId ? 'div' : 'button'"
+                  :type="row.id === itemId ? undefined : 'button'"
+                  class="batch-main batch-click"
+                  v-on="row.id === itemId ? {} : { click: () => editBatch(row) }"
+                >
+                  <span class="batch-no">
+                    批次{{ row.no }}
+                    <em v-if="row.id === itemId" class="batch-cur">当前</em>
+                  </span>
+                  <span class="batch-meta">
+                    <span v-if="row.note" class="batch-name">{{ row.note }}</span>
+                    <span class="batch-qty">{{ row.qty }} {{ row.unit }}</span>
+                    <span v-if="row.status !== 'active'" class="batch-gone">
+                      {{ row.status === 'used' ? '已吃掉' : '已扔掉' }}
+                    </span>
+                  </span>
+                </component>
+                <div class="batch-status" role="group" aria-label="批次状态">
+                  <button
+                    v-for="s in statusTabs"
+                    :key="s.key"
+                    class="chip chip-xs"
+                    type="button"
+                    :class="{
+                      'is-active': row.id === itemId ? form.status === s.key : row.status === s.key,
+                    }"
+                    :disabled="batchStatusBusy === row.id"
+                    @click="setBatchStatus(row, s.key)"
+                  >
+                    {{ s.label }}
+                  </button>
+                </div>
+              </div>
+              <p class="batch-dates">
+                {{ row.added_on ? `${fmtMD(row.added_on)} 添加` : '没记添加日' }}
+                · {{ row.expire_on ? `${fmtMD(row.expire_on)} 到期` : '未标到期' }}
+                <template v-if="row.produced_on"> · 生产 {{ fmtMD(row.produced_on) }}</template>
+                · {{ batchLeft(row.expire_on) }}
+              </p>
+              <!-- 每批自己的进度条：起点用生产日期，没记就退回添加日 -->
+              <ExpireBar
+                v-if="row.expire_on"
+                :start="row.produced_on || row.added_on || row.created_at.slice(0, 10)"
+                :expire="row.expire_on"
+              />
+            </div>
           </div>
         </div>
       </section>
 
-      <section v-if="isEdit" class="form-section">
+      <!-- 兜底：批次列表没拉到（接口挂了/名称为空）时，状态还是得有个地方改 -->
+      <section v-if="isEdit && !batchRows.length" class="form-section">
         <h2 class="form-section-title">状态</h2>
         <div class="form-group">
           <div class="field">

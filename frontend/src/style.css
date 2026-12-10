@@ -3764,6 +3764,106 @@ a {
   margin: 0 0 4px;
 }
 
+/* 编辑页批次卡（0.1.20）：全部批次按添加时间编号，含当前批。
+   一张卡 = 批次头（编号+数量+状态胶囊）+ 日期行 + 这一批自己的进度条。 */
+.batch-card {
+  display: block;
+  padding: 10px 2px 11px;
+}
+
+/* 当前正在编辑的那批：左侧竖色带标出来，和档案页「最近到期」同款视觉 */
+.batch-card.is-current {
+  position: relative;
+  padding-left: 10px;
+}
+
+.batch-card.is-current::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.batch-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* 主块可能是 button（切去编辑别的批）也可能是 div（当前批）：button 清默认样式 */
+.batch-click {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.batch-no {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-0);
+}
+
+/* 「当前」小徽章：跟在批次号后面 */
+.batch-cur {
+  margin-left: 5px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  font-style: normal;
+}
+
+.batch-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+
+.batch-qty {
+  font-variant-numeric: tabular-nums;
+  flex: 0 0 auto;
+}
+
+.batch-gone {
+  color: var(--text-3);
+}
+
+/* 每批右侧的状态胶囊：三个小 chip，激活的实心 */
+.batch-status {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 4px;
+}
+
+.chip-xs {
+  padding: 3px 9px;
+  font-size: 0.75rem;
+}
+
+.batch-dates {
+  margin: 5px 0 6px;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+
 
 .badge-muted {
   color: var(--text-3);

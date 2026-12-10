@@ -287,7 +287,8 @@ def list_items(
     ingredient_kind: str = "all",
 ) -> list[dict[str, Any]]:
     """按分组 + 食材 + 食材大类 + 筛选 + 关键词取清单。语义见 repository.list_items 注释。"""
-    if filter_key not in {"active", "used", "tossed", "soon", "expired"}:
+    # all：不限状态，编辑页批次列表要连吃掉/扔掉的历史批一起编号
+    if filter_key not in {"active", "used", "tossed", "soon", "expired", "all"}:
         raise ApiError(400, "filter 取值不合法")
 
     group_id = parse_group(group)
@@ -784,13 +785,17 @@ def suggest_skus(cfg: Any, keyword: str, limit: int = 8) -> list[dict[str, Any]]
         return repository.find_sku_suggestions(conn, kw, limit)
 
 
-def get_sku(cfg: Any, sku_id: int) -> dict[str, Any]:
-    """单条商品 + 在库批次（按先到期先出排好），编辑页和二维码接口共用。"""
+def get_sku(cfg: Any, sku_id: int, all_batches: bool = False) -> dict[str, Any]:
+    """单条商品 + 批次（按先到期先出排好），编辑页和二维码接口共用。
+
+    all_batches=True 时吃掉/扔掉的批次也带上：编辑页要给全部批次按添加时间
+    编号、每批单独改状态，只回在库的话编号对不上。
+    """
     with db.connect(cfg.db_path) as conn:
         row = repository.get_sku(conn, sku_id)
         if row is None:
             raise ApiError(404, "商品不存在")
-        row["items"] = repository.sku_batches(conn, sku_id)
+        row["items"] = repository.sku_batches(conn, sku_id, only_active=not all_batches)
     return row
 
 
