@@ -223,9 +223,9 @@ a {
 
 /* 有悬浮按钮的页面（清单页）多留一段底部空白：
    滚到底时最后一条不会被 + 按钮压住。:has 目前主流浏览器都支持
-   136 = fab 顶 130（bottom 74 + 高 56）+ 6 余量。早先是 152，滚到底会白一大截。 */
+   150 = fab 顶 144（bottom 88 + 高 56）+ 6 余量。 */
 .app-main:has(.fab) {
-  padding-bottom: calc(136px + env(safe-area-inset-bottom));
+  padding-bottom: calc(150px + env(safe-area-inset-bottom));
 }
 
 /* ============================================================
@@ -762,24 +762,46 @@ a {
 }
 
 /* ============================================================
-   底部 TabBar（iOS：半透明毛玻璃 + 发丝分割线）
+   底部 TabBar：独立悬浮的胶囊（对齐食记的那条）
+   原来是贴死底边的整条横栏，只在顶上留一条发丝分割线，
+   看着像网页被切了一刀；改成离底 12 的浮岛后，列表内容从它下面
+   滚过去，导航和页面内容在视觉上彻底分开。
+   宽度上限 420：5 个格子各约 80，再多就会把图标拉得很散。
    ============================================================ */
 
 .tabbar {
   position: fixed;
-  bottom: 0;
   left: 50%;
+  bottom: calc(12px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  width: 100%;
-  max-width: 560px;
-  z-index: 10;
+  width: min(420px, calc(100% - 24px));
+  z-index: 30;
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  padding: 5px 6px calc(5px + env(safe-area-inset-bottom));
-  background: color-mix(in srgb, var(--surface) 78%, transparent);
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-  border-top: 0.5px solid var(--separator);
+  padding: 5px;
+  border: 0.5px solid var(--separator);
+  border-radius: 22px;
+  /* 实底，不用毛玻璃：backdrop-filter 在部分内嵌/老设备里不生效，
+     半透明时后面的卡片标题会直接透出来（iOS 上也会糊成一片脏影子）。
+     浮岛的「浮」交给阴影和圆角，不靠透明 */
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+
+/* 浮岛下方的渐隐垫层。浮岛离底 12，那 12px 的缝里会露出滚过去
+   的卡片标题，看着像漏字；这里从底部铺一层页面底色渐变把它吃掉。
+   z 低于浮岛（30）、高于内容，不拦点击。 */
+.tabbar-scrim {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  height: calc(26px + env(safe-area-inset-bottom));
+  pointer-events: none;
+  /* 下沿 14px 是实底色（盖满浮岛那 12px 的缝），再往上 12px 渐隐到头，
+     这样缝里不会漏出半行字，浮岛边上也不会出现硬边 */
+  background: linear-gradient(to top, var(--bg) 55%, transparent);
 }
 
 .tab {
@@ -787,13 +809,13 @@ a {
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  padding: 4px 0 2px;
-  border-radius: 8px;
+  padding: 5px 2px 3px;
+  border-radius: 16px;
   font-size: 0.625rem;
   font-weight: 500;
   letter-spacing: 0;
   color: var(--text-2);
-  transition: color 0.15s var(--ease);
+  transition: color 0.15s var(--ease), background 0.15s var(--ease);
 }
 
 .tab svg {
@@ -808,6 +830,8 @@ a {
 
 .tab.is-active {
   color: var(--accent);
+  /* 胶囊里给当前项一块淡底：原来只换文字色，浮岛里看着太轻 */
+  background: var(--accent-soft);
 }
 
 /* ============================================================
@@ -1111,8 +1135,8 @@ a {
 .fab {
   position: fixed;
   right: max(16px, calc(50% - 280px + 16px));
-  /* 74 = 底部导航（58）上方再留 16。原来是 90，和导航之间空了 32，白得很明显 */
-  bottom: calc(74px + env(safe-area-inset-bottom));
+  /* 88 = 悬浮胶囊（离底 12 + 高 61 = 顶 771）上方再留 15 */
+  bottom: calc(88px + env(safe-area-inset-bottom));
   z-index: 9;
   display: flex;
   align-items: center;
@@ -2297,7 +2321,8 @@ a {
   }
 
   /* 宽屏用侧栏导航，底部 tab 栏多余 */
-  .tabbar {
+  .tabbar,
+  .tabbar-scrim {
     display: none;
   }
 
@@ -2392,13 +2417,9 @@ a {
   }
 
   .tabbar {
-    /* 平板档底部导航跟着 860 的容器走会被拉成 5 个 172px 的大格子，
-       图标散得太开；保持 560 居中，和手机的密度一致。
-       居中后左右会露出页面背景，直接贴底像被切了一刀，改成离底 10px 的浮岛 */
-    max-width: 560px;
-    bottom: 10px;
-    border: 0.5px solid var(--separator);
-    border-radius: 18px;
+    /* 基础样式已经是「离底 12 的悬浮胶囊 + 420 宽度上限」，平板档不用再改，
+       只把宽度放到 480 —— 界面宽了，5 个格子各 95 更舒展，再宽就散了 */
+    width: min(480px, calc(100% - 40px));
   }
 
   /* 筛选条同理：手机等分好看，平板上等分会把 5 个短词摊到 150px 一格，
@@ -3987,6 +4008,7 @@ button.head-link {
   .flash,
   .side-toggle,
   .tabbar,
+  .tabbar-scrim,
   .fab {
     display: none !important;
   }

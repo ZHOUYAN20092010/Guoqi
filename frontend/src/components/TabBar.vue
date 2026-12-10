@@ -28,6 +28,8 @@ const tabs = [
 </script>
 
 <template>
+  <!-- 浮岛下面那条 12px 的缝会露出滚过去的卡片文字，垫一层渐隐把它吃掉 -->
+  <div class="tabbar-scrim" aria-hidden="true"></div>
   <nav class="tabbar" aria-label="主导航">
     <RouterLink
       v-for="tab in tabs"

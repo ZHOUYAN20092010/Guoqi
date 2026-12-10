@@ -108,7 +108,7 @@ backend/.venv/Scripts/python.exe scripts/seed_demo.py --reset   # 先撤再灌
 | `components/SideBar.vue` | **左侧栏，四段 + 一组固定入口**：分组（管清单）、标签与品牌（管商品库，品牌按名称平铺，段标题右侧「管理」进 `/brands`）、食材（也管清单，和分组可叠加，只列「现在真有东西」的食材 + 未归类，标题右侧「管理」进 `/ingredients`），都能就地改名/删除；底部六格 新建分组/新建标签/商品库/扫码/统计/设置 同级排列。列表区独立滚动，入口始终可见 | 加侧栏入口、改分组或标签交互 |
 | `components/ExpireBar.vue` | **到期进度条**：清单、商品库、录入页预览共用。起点依次取生产日期 → 添加日期 → 入库日；颜色按剩余天数分绿/橙/红 | 改进度口径、改颜色档位 |
 | `components/OptionPicker.vue` | **分类 / 位置选择器**：下拉 + 「＋」弹层新建，两个表单页共用。记录上的值不在候选里时补一条「（旧值）」 | 改分类位置的录入方式 |
-| `components/TabBar.vue` | 底部导航，`tabs` 数组（宽屏自动隐藏） | 加/减底部入口 |
+| `components/TabBar.vue` | 底部导航，`tabs` 数组（≥1200 自动隐藏）。形态是**离底 12 的悬浮胶囊**（实底 + 阴影 + 顶部圆角，当前项带淡底），并带一个 `.tabbar-scrim` 渐隐垫层吃掉浮岛下那条缝。改宽度上限、加渐隐都在这两处 | 加/减底部入口 |
 | `components/CreateSheet.vue` | **录入选择层**：底部抽屉（桌面居中），两个入口——商品录入 `/item/new`、食材录入 `/ingredients?new=1`；Esc 与点遮罩关闭，打开时锁背景滚动。类名统一 `create-` 前缀，**不要用 `.sheet`**（打印页的标签网格占着这个名字） | 加一种录入方式、改入口文案 |
 | `stores/items.ts` | 清单状态（筛选、列表、加载态）+ 分组 + 标签 + 品牌（`brands` / `activeBrand` / `brandsError` / `skuRevision`）+ 食材（`ingredients` / `activeIngredient` / `untaggedCount`，和分组可叠加）+ 分类位置候选（`categories` / `locations`） | 加前端状态 |
 | `data/options.ts` | 单位候选、品牌分类、快速日期、`dateStr()` / `daysLeft()` / `expireProgress()`；物品页和商品页共用。**分类和位置不在这里**，走 `/api/options` | 加一个常用单位或日期快捷项 |
@@ -791,8 +791,8 @@ iframe（混合内容），所以要单独一条反代：
 
 | 视口宽度 | 侧栏 | 清单 | 底部导航 | 其他 |
 |---|---|---|---|---|
-| < 640（手机） | 抽屉，左上「全部分组」悬浮按钮 | 单列 | 贴底满宽 | 筛选条 5 等分 |
-| 640–1199（平板） | 抽屉 | **两列** | 560 宽圆角浮岛，离底 10px | 筛选条按内容居中，不拉伸 |
+| < 640（手机） | 抽屉，左上「全部分组」悬浮按钮 | 单列 | 420 宽悬浮胶囊，离底 12 | 筛选条 5 等分 |
+| 640–1199（平板） | 抽屉 | **两列** | 480 宽悬浮胶囊，离底 12 | 筛选条按内容居中，不拉伸 |
 | ≥ 1200（桌面） | 常驻侧栏 | 单列 | 无 | 统计页 KPI 一行四个 |
 
 平板的 640–1199 这一档特意**不常驻侧栏**：iPad 竖屏只有 768 宽，侧栏一占就去掉四分之一，
@@ -859,7 +859,7 @@ powershell -c "(Get-NetIPAddress -AddressFamily IPv4).IPAddress"   # 或 ipconfi
 |---|---|
 | 断点 | 主断点 `min-width: 640px`，**其余样式都是移动优先**，即基础样式就是手机布局 |
 | 侧栏 | <640px 是抽屉（左上角 ☰ 药丸 + 遮罩）；640–899 常驻但收窄（`--side-w: clamp(196px, 27vw, 240px)`）；≥900 常驻 260px |
-| 底部导航 | <640px 显示 TabBar；≥640 隐藏，改用侧栏底部那组六格入口 |
+| 底部导航 | <640 与 640–1199 都显示（宽 420 / 480 的悬浮胶囊，离底 12）；≥1200 隐藏，改用侧栏底部那组六格入口 |
 | 侧栏滚动 | 分组/标签列表在 `.side-scroll` 里独立滚动，底部入口固定不动（`min-height: 0` 是关键） |
 | 横屏 | PWA 不锁方向；`orientation: landscape and (max-height: 520px)` 下收紧标题与留白、隐藏说明文字、把底部弹层改成居中卡片 |
 | 安全区 | `viewport-fit=cover` + 所有固定条都带 `env(safe-area-inset-bottom)` |
@@ -890,7 +890,7 @@ powershell -c "(Get-NetIPAddress -AddressFamily IPv4).IPAddress"   # 或 ipconfi
 | 分组列表 | `.item-list` > `li` > `.card.item`，行尾 `.chev` |
 | 表单 | `.form` > `.form-section`（`.form-section-title` + `.form-group`）> `.field` |
 | 设置项 | `.form-group` > `.list-link`（`.list-icon.icon-blue|green|orange` + `.list-label` + `.chev`） |
-| 底部固定条 | `.form-bar` / `.tabbar`，自带毛玻璃与安全区 |
+| 底部固定条 | `.form-bar`（毛玻璃贴底）/ `.tabbar`（实底悬浮胶囊）+ `.tabbar-scrim`（浮岛下那 12px 缝的底色渐隐），都带安全区 |
 
 **一个容易踩的坑**：`.segmented .chip.is-active` 必须显式写 `color: var(--text)`。因为 `.chip.is-active`（蓝底白字，给胶囊用的）定义在后面，不覆盖的话浅色模式下就是白底白字，整段文字看不见。
 
@@ -946,6 +946,7 @@ powershell -c "(Get-NetIPAddress -AddressFamily IPv4).IPAddress"   # 或 ipconfi
 | 选完图页面像卡住 / 上传 500 | 先 `input.value = ''` 再读 `File`，Chromium 会让底层文件引用失效（`ERR_BLOB_REFERENCED_FILE_UNAVAILABLE`）。必须先把字节读进内存（`await file.arrayBuffer()`）再清空 input |
 | iPhone 拍的 HEIC 传不上去 | 浏览器 `createImageBitmap` 解不了 HEIC，代码会提示换格式。相机设置里改成「兼容性最佳」，或直接截图 |
 | 单位下拉里冒出一个「XX（旧值）」 | 老数据的单位不在清单里（比如「公斤」），`select` 会额外渲染这一项兜住，别手动删——删了就等于悄悄改数据 |
+| 底部悬浮导航里能看见卡片的字 | `.tabbar` 是**实底**（`var(--surface)` + 阴影），不是毛玻璃。半透明那版在部分内嵌 webview / 无 `backdrop-filter` 的环境里不模糊，后面的卡片标题会直接透出来；浮岛下面那 12px 的缝另用 `.tabbar-scrim` 渐变垫掉 |
 | 点标签筛选后品牌筛选没了 | 故意的：两者都筛商品库，同时生效等于求交集，通常直接空列表。URL 上永远只有 `?tag=` 或 `?brand=` 之一 |
 | 食材列表里「主食、蔬菜、水果」排在最前面，和预期顺序不一样 | SQLite 的 `ORDER BY name` 是按 UTF-8 字节比，中文顺序没有意义。`repository.list_ingredients` 只按 `sort` 取，分组顺序在 `service.list_ingredients` 里用 `INGREDIENT_KINDS` 重排 |
 | 食材名存不进去，400 提示「只能用中文、字母、数字」 | 名字里带了空格、括号、标点（「鸡蛋（散装）」）。食材要拿去做菜谱配料的精确匹配，这些字符会让对不上。改成 `鸡蛋`，括号里的内容放商品名 |
