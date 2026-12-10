@@ -26,13 +26,14 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
 import { useItemsStore } from '@/stores/items'
 import type { AutoAssignResult, Ingredient, IngredientsPayload } from '@/types'
 
 const store = useItemsStore()
+const route = useRoute()
 const router = useRouter()
 
 const rows = ref<Ingredient[]>([])
@@ -47,6 +48,9 @@ const error = ref('')
 const newName = ref('')
 const newKind = ref('')
 const newAliases = ref('')
+/** 从「食材录入」进来时把光标直接放这里，省得用户再点一下 */
+const newNameInput = ref<HTMLInputElement | null>(null)
+const arrivedToCreate = ref(false)
 
 /** 就地编辑：同一时刻只展开一行 */
 const editingId = ref<number | null>(null)
@@ -274,6 +278,16 @@ onMounted(async () => {
   await load()
   // 侧栏和录入页下拉共用 store 里那份，进这页时对齐一次
   void store.fetchIngredients()
+
+  // 从首页「录入 → 食材录入」进来（?new=1）：光标落到名称框上。
+  // 这里不自动聚焦到弹窗，因为建食材要在页面上选大类、看提示，跳不掉这一步。
+  if (route.query.new) {
+    arrivedToCreate.value = true
+    await nextTick()
+    newNameInput.value?.focus()
+    // 高亮两秒就够了，一直亮着反而像报错
+    setTimeout(() => (arrivedToCreate.value = false), 2000)
+  }
 })
 </script>
 
@@ -294,8 +308,13 @@ onMounted(async () => {
     </header>
 
     <!-- 新建：名称 + 大类 + 别名。回车即建 -->
-    <form class="card brand-create ing-create" @submit.prevent="create">
+    <form
+      class="card brand-create ing-create"
+      :class="{ 'is-focus': arrivedToCreate }"
+      @submit.prevent="create"
+    >
       <input
+        ref="newNameInput"
         v-model="newName"
         class="brand-create-name ing-create-name"
         type="text"
@@ -322,7 +341,7 @@ onMounted(async () => {
 
     <p class="brand-hint">
       食材是「鸡蛋、白菜」这种能对上菜谱配料的词，只能在这一页加；录入和商品档案里只给选，不给手打。
-      别名用逗号分隔（如 西红柿,番茄），食记会拿它去对配料。
+      别名用逗号分隔（如 西红柿,番茄），食记会拿它去对配料。首页 <strong>+</strong> →「食材录入」也是落到这一页。
     </p>
 
     <!-- 自动归类：老数据没挂食材时的一次性搬迁 -->

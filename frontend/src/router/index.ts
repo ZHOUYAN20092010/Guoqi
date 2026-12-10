@@ -73,12 +73,14 @@ const router = createRouter({
       meta: { title: '设置' },
     },
     // 录入 / 编辑是同一个组件，靠路径上有没有 id 区分模式。
+    // 「录入」两个字已经分给两种了：这里是「商品录入」（入库一件），
+    // 食材录入落在 /ingredients?new=1。首页的 + 先弹选择层（components/CreateSheet.vue）。
     // hideTab：表单页是全屏面板，藏掉底部导航，避免用户在填一半时误跳走。
     {
       path: '/item/new',
       name: 'item-new',
       component: () => import('@/views/ItemEditView.vue'),
-      meta: { title: '录入', hideTab: true },
+      meta: { title: '商品录入', hideTab: true },
     },
     {
       path: '/item/:id',

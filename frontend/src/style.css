@@ -4155,3 +4155,162 @@ button.head-link {
     max-width: 30%;
   }
 }
+
+/* ============================================================
+   录入选择层（首页 + 弹出：商品录入 / 食材录入）
+   ============================================================ */
+
+/* 打开时锁背景滚动：手机上不锁，手指一滑后面的清单会跟着跑 */
+body.create-open {
+  overflow: hidden;
+}
+
+.create-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+  background: rgba(0, 0, 0, 0.32);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+
+.create-sheet {
+  width: 100%;
+  max-width: 420px;
+  padding: 18px 16px calc(12px + env(safe-area-inset-bottom));
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+
+.create-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.create-desc {
+  margin: 4px 0 14px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.create-list {
+  display: grid;
+  gap: 10px;
+}
+
+.create-opt {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--fill);
+  color: var(--text);
+  text-decoration: none;
+  transition: transform 0.12s var(--ease);
+}
+
+.create-opt:active {
+  transform: scale(0.985);
+}
+
+.create-ico {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  flex: 0 0 auto;
+}
+
+.create-ico svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 商品用系统蓝、食材用绿色：和卡片上「食材 X」绿 chip 对得上，靠颜色就能分 */
+.create-ico-goods {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.create-ico-ing {
+  background: rgba(52, 199, 89, 0.14);
+  color: var(--green-text);
+}
+
+.create-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.create-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.create-note {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+
+.create-arrow {
+  margin-left: auto;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--text-3);
+}
+
+.create-tip {
+  margin: 12px 2px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-3);
+}
+
+.create-tip .link {
+  color: var(--accent);
+}
+
+.create-cancel {
+  width: 100%;
+  margin-top: 12px;
+}
+
+/* 桌面端居中弹出，贴着底边会显得像手机抽屉 */
+@media (min-width: 640px) {
+  .create-mask {
+    align-items: center;
+  }
+}
+
+/* + 现在是 <button>，浏览器默认的边框和 padding 要抹掉，否则圆里会多一圈 */
+button.fab {
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 从「食材录入」进来时把新建条亮一下，告诉用户「就在这儿填」 */
+.ing-create.is-focus {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}

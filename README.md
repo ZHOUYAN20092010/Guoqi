@@ -94,14 +94,14 @@ backend/.venv/Scripts/python.exe scripts/seed_demo.py --reset   # 先撤再灌
 | `main.ts` | 挂 Pinia + Router | 全局注册组件库/指令 |
 | `App.vue` | 外壳：侧栏 + 路由出口 + 底部导航 + 抽屉开合状态 | 加全局顶栏、弹层、登录遮罩 |
 | `router/index.ts` | 路由表：一级路由 清单 / 扫码 / 商品库 / 品牌 / 分类与位置 / 食材 / 打印 / 统计 / 设置，另有两条物品表单路由和两条商品表单路由（表单页 `meta.hideTab` 隐藏导航） | 加页面 |
-| `views/HomeView.vue` | 清单页：筛选 tab、搜索、列表；卡片带出关联商品的**主图**和**到期进度条**，标签可点跳商品库；右下角 `+` 进录入 | 改列表展示、加卡片操作 |
-| `views/ItemEditView.vue` | **录入 / 编辑页**（同一组件，靠路径有无 `id` 区分）；到期支持「只填到期日 / 生产日→到期日」两种填法，只填到期日时可改**添加日期**当进度起点，含进度预览、扫码回填、分组选择、删除 | 改表单字段、改校验、改保存逻辑 |
+| `views/HomeView.vue` | 清单页：筛选 tab、搜索、列表；卡片带出关联商品的**主图**和**到期进度条**，标签可点跳商品库；右下角 `+` 弹**录入选择层**（商品录入 / 食材录入） | 改列表展示、加卡片操作 |
+| `views/ItemEditView.vue` | **商品录入 / 编辑页**（同一组件，靠路径有无 `id` 区分）；到期支持「只填到期日 / 生产日→到期日」两种填法，只填到期日时可改**添加日期**当进度起点，含进度预览、扫码回填、分组/食材选择、删除 | 改表单字段、改校验、改保存逻辑 |
 | `views/ScanView.vue` | 扫码页：扫**自建商品码** → 查商品 → 入库 +1 / 出库 −1；无摄像头时有手动输入兜底 | 改扫码后的操作 |
 | `views/SkuListView.vue` | 商品库列表：主图、商品码、在库数量、到期提示、标签 chips、到期进度条，可搜索，URL 的 `?tag=` / `?brand=` 是筛选真源；「选择」进入多选，可批量加/移除标签 | 改商品列表展示、改批量操作 |
 | `views/SkuEditView.vue` | **商品档案**（新建/编辑同一组件）：资料表单、主图上传、品牌选择、标签编辑、二维码、库存加减、批次列表、删除 | 改商品字段、改库存交互 |
 | `views/BrandsView.vue` | **品牌管理页**：按品牌分类分组，就地改名 / 换分类 / 删除 / 看该品牌商品；顶部一行新建 | 改品牌整理方式 |
 | `views/OptionsView.vue` | **分类与位置管理页**：两段列表，新建 / 改名 / 删除候选；显示每项被多少条记录引用，有引用就不能删 | 改下拉候选的来源 |
-| `views/IngredientsView.vue` | **食材管理页**：顶部一行新建（名称 / 别名 / 大类），按大类分组的列表，就地改名/改大类/改别名，删除（被引用时 409），以及「还有 N 件在库没挂食材 → 试算一下」的自动归类弹层 | 改食材词表、名称规则、自动归类 |
+| `views/IngredientsView.vue` | **食材管理页**：顶部一行新建（名称 / 别名 / 大类），`?new=1` 时自动聚焦名称框并亮一下新建条（首页「食材录入」就落到这），按大类分组的列表，就地改名/改大类/改别名，删除（被引用时 409），以及「还有 N 件在库没挂食材 → 试算一下」的自动归类弹层 | 改食材词表、名称规则、自动归类 |
 | `views/PrintView.vue` | **标签打印页**：勾选商品 → A4 网格排二维码，`window.print()` 走原生打印 | 改贴纸排版、改每页行列 |
 | `views/StatsView.vue` | 统计页：KPI 图标卡、出库趋势、出库分布（分组/品类环形图）、排行、库存构成 | 加图表 |
 | `views/SettingsView.vue` | 导入导出（含商品档案、品牌、标签与食材字典）、商品库 / 品牌管理 / 食材管理入口 | 加设置项 |
@@ -109,6 +109,7 @@ backend/.venv/Scripts/python.exe scripts/seed_demo.py --reset   # 先撤再灌
 | `components/ExpireBar.vue` | **到期进度条**：清单、商品库、录入页预览共用。起点依次取生产日期 → 添加日期 → 入库日；颜色按剩余天数分绿/橙/红 | 改进度口径、改颜色档位 |
 | `components/OptionPicker.vue` | **分类 / 位置选择器**：下拉 + 「＋」弹层新建，两个表单页共用。记录上的值不在候选里时补一条「（旧值）」 | 改分类位置的录入方式 |
 | `components/TabBar.vue` | 底部导航，`tabs` 数组（宽屏自动隐藏） | 加/减底部入口 |
+| `components/CreateSheet.vue` | **录入选择层**：底部抽屉（桌面居中），两个入口——商品录入 `/item/new`、食材录入 `/ingredients?new=1`；Esc 与点遮罩关闭，打开时锁背景滚动。类名统一 `create-` 前缀，**不要用 `.sheet`**（打印页的标签网格占着这个名字） | 加一种录入方式、改入口文案 |
 | `stores/items.ts` | 清单状态（筛选、列表、加载态）+ 分组 + 标签 + 品牌（`brands` / `activeBrand` / `brandsError` / `skuRevision`）+ 食材（`ingredients` / `activeIngredient` / `untaggedCount`，和分组可叠加）+ 分类位置候选（`categories` / `locations`） | 加前端状态 |
 | `data/options.ts` | 单位候选、品牌分类、快速日期、`dateStr()` / `daysLeft()` / `expireProgress()`；物品页和商品页共用。**分类和位置不在这里**，走 `/api/options` | 加一个常用单位或日期快捷项 |
 | `api/client.ts` | 类型化 fetch：4xx 不重试、5xx 重试 3 次、统一 `ApiError` | 加认证头、改重试策略 |
@@ -400,6 +401,8 @@ routes.create_item()
 | 改自动归类的打分规则 | `service.py` 的 `_norm_food()` / `_guess_ingredient()`。改完先跑 `POST /api/ingredients/auto-assign {apply:false}` 看一遍建议再落库 |
 | 让排序按拼音/字数而不是大类 | `service.list_ingredients()` 末尾的重排那段。**不要改 `repository.list_ingredients` 的 ORDER BY 来排中文**：SQLite 按 UTF-8 字节比，中文会排成「主食、蔬菜、水果…」这种莫名其妙的位置 |
 | 删除时改成「自动解绑」 | `service.delete_ingredient()` 的 409 分支。语义上不建议——食记会因此悄悄少做几道菜 |
+| 加一种「录入」 | `components/CreateSheet.vue` 的 `.create-list` 加一条 `RouterLink`（记得在 `router/index.ts` 补路由）；入口仍是首页的 `+`，`HomeView` 里只控制 `chooser` 开关 |
+| 让食材录入直达弹窗而不是页面 | 现在故意落到 `/ingredients?new=1` 聚焦名称框——建食材要选大类、看名称规则，弹窗里塞不下。真要弹窗，得在 `CreateSheet` 里加一个表单分支 |
 | 食记按新别名匹配 | 别名本身就会随 `list_items` 的 `ingredient_aliases` 一起下发，食记侧不用改；但**改完要等它的缓存过期**（`pantry_cache_seconds`，默认 60s） |
 
 > 食材是唯一一个「名字被另一个应用依赖」的字段。改名前先想一下：食记里那些菜谱的配料写的是哪个名字，改完是否还能对上（对不上就会从「能做」变「差一样」，而且不会报错）。
@@ -947,6 +950,7 @@ powershell -c "(Get-NetIPAddress -AddressFamily IPv4).IPAddress"   # 或 ipconfi
 | 食材列表里「主食、蔬菜、水果」排在最前面，和预期顺序不一样 | SQLite 的 `ORDER BY name` 是按 UTF-8 字节比，中文顺序没有意义。`repository.list_ingredients` 只按 `sort` 取，分组顺序在 `service.list_ingredients` 里用 `INGREDIENT_KINDS` 重排 |
 | 食材名存不进去，400 提示「只能用中文、字母、数字」 | 名字里带了空格、括号、标点（「鸡蛋（散装）」）。食材要拿去做菜谱配料的精确匹配，这些字符会让对不上。改成 `鸡蛋`，括号里的内容放商品名 |
 | 重建前端后页面白屏、资源 404 | 后端 `_setup_static` 把 `index.html` 读进内存（只读一次），新构建的 JS 哈希变了但页面还指向旧的。**重跑 `npm run build` 后必须重启后端进程** |
+| 新写的弹层在桌面端变成两列、文字竖着折行 | 类名撞了：`.sheet` 是打印页的标签网格（`display:grid; grid-template-columns:repeat(2,1fr)`），后加的样式只覆盖了部分属性，`display/grid-template-columns` 还在。弹层统一用 `create-` 前缀，别复用 `.sheet` |
 
 ---
 

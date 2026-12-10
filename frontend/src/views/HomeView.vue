@@ -5,7 +5,8 @@
   【加一种筛选】tabs 数组加一项，同时后端 repository.list_items 加对应分支。
   【加卡片操作】卡片整块是 RouterLink，跳到 /item/:id 编辑页；要加"一键吃掉"这类
               快捷按钮的话，放在 RouterLink 外面（嵌套 a 里不能放 button）。
-  【录入入口】右下角悬浮 + 按钮，固定跳 /item/new。
+  【录入入口】右下角悬浮 + 弹「录入什么」选择层：商品录入（入库一件，跳 /item/new）
+              或 食材录入（往字典加分类词，跳 /ingredients?new=1）。见 components/CreateSheet.vue。
   【卡片长什么样】缩略图（借关联商品的主图，没有就首字占位）+ 名称/元信息/标签/到期徽章，
                 下面一条到期进度条，起点取生产日期，没填就用入库日。见 components/ExpireBar.vue。
   【改剩余天数文案】dueText() / dueClass() 两个函数。
@@ -21,6 +22,7 @@ import { useItemsStore } from '@/stores/items'
 import type { FilterKey, Item, Stats } from '@/types'
 
 import ExpireBar from '@/components/ExpireBar.vue'
+import CreateSheet from '@/components/CreateSheet.vue'
 
 const store = useItemsStore()
 const router = useRouter()
@@ -95,6 +97,9 @@ onBeforeUnmount(() => {
 const lastOut = ref<{ logId: number; text: string; left: number } | null>(null)
 const outBusy = ref(0)
 const actionError = ref('')
+
+/** 录入选择层。+ 不再是直链，先在这里分「商品 / 食材」 */
+const chooser = ref(false)
 let outTimer: number | null = null
 let errorTimer: number | null = null
 
@@ -302,7 +307,7 @@ function dueClass(item: Item): string {
         }}
       </p>
       <p class="empty-hint">
-        点右下角的 <strong>+</strong> 录入第一件，或者
+        点右下角的 <strong>+</strong> 选「商品录入」，或者
         <RouterLink class="link" to="/scan">扫码</RouterLink> 试试
       </p>
     </div>
@@ -403,8 +408,17 @@ function dueClass(item: Item): string {
       <span class="undo-text">{{ actionError }}</span>
     </div>
 
-    <RouterLink v-if="!lastOut && !actionError" class="fab" to="/item/new" aria-label="录入新条目">
+    <button
+      v-if="!lastOut && !actionError"
+      class="fab"
+      type="button"
+      aria-label="录入"
+      aria-haspopup="dialog"
+      @click="chooser = true"
+    >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-    </RouterLink>
+    </button>
+
+    <CreateSheet v-if="chooser" @close="chooser = false" />
   </section>
 </template>

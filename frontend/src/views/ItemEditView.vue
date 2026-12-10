@@ -409,7 +409,7 @@ function goBack() {
           </svg>
         </button>
         <div>
-          <h1 class="title">{{ isEdit ? '编辑' : '录入' }}</h1>
+          <h1 class="title">{{ isEdit ? '编辑' : '商品录入' }}</h1>
           <p class="subtitle">{{ isEdit ? '改完点保存' : '名称必填，其余可以留空' }}</p>
         </div>
       </div>
