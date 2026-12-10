@@ -43,6 +43,8 @@ onMounted(() => {
   void store.fetchGroups()
   // 卡片上的标签是从商品档案带出来的，点它要跳商品库，得先有标签表能换到 id
   void store.fetchTags()
+  // 食材段在侧栏，卡片上也要显示食材名（后端 join 的），先拉一份
+  void store.fetchIngredients()
   void loadStats()
 })
 
@@ -169,6 +171,16 @@ function openTag(name: string) {
   if (tag) void router.push({ path: '/skus', query: { tag: String(tag.id) } })
 }
 
+/**
+ * 点卡片上的食材 → 就地按这个食材筛清单。
+ * 食材是在批次上的，不用跳商品库，也不用解析 URL：写进 store 再重拉即可。
+ */
+function openIngredient(name: string) {
+  const found = store.ingredients.find((item) => item.name === name)
+  if (found) void store.setIngredient(found.id)
+  else void store.setIngredient('none')
+}
+
 function daysLeft(expireOn: string): number | null {
   if (!expireOn) return null
   const today = new Date()
@@ -198,8 +210,20 @@ function dueClass(item: Item): string {
   <section>
     <header class="page-head">
       <div>
-        <h1 class="title">{{ store.activeGroupName || '保质期' }}</h1>
-        <p class="subtitle">共 {{ items.length }} 件</p>
+        <h1 class="title">
+          {{
+            store.activeIngredientName
+              ? `食材 · ${store.activeIngredientName}`
+              : store.activeGroupName || '保质期'
+          }}
+        </h1>
+        <p class="subtitle">
+          {{
+            store.activeIngredientName && store.activeGroupName
+              ? `${store.activeGroupName} · 共 ${items.length} 件`
+              : `共 ${items.length} 件`
+          }}
+        </p>
       </div>
       <RouterLink class="head-link" to="/skus">商品库</RouterLink>
     </header>
@@ -268,7 +292,15 @@ function dueClass(item: Item): string {
           <path d="M9 8V6a3 3 0 0 1 6 0v2" />
         </svg>
       </div>
-      <p class="empty-title">{{ store.activeGroupName ? '这个分组还是空的' : '这里还没有东西' }}</p>
+      <p class="empty-title">
+        {{
+          store.activeIngredientName
+            ? '这个食材没有在库的东西'
+            : store.activeGroupName
+              ? '这个分组还是空的'
+              : '这里还没有东西'
+        }}
+      </p>
       <p class="empty-hint">
         点右下角的 <strong>+</strong> 录入第一件，或者
         <RouterLink class="link" to="/scan">扫码</RouterLink> 试试
@@ -298,9 +330,22 @@ function dueClass(item: Item): string {
                 <span v-if="item.group_name">{{ item.group_name }}</span>
                 <span v-if="item.location">{{ item.location }}</span>
                 <span v-if="item.qty">{{ item.qty }} {{ item.unit }}</span>
-                <span v-if="item.expire_on">{{ item.expire_on }}</span>
+                <!-- 吃掉 / 扔掉的条目不再显示到期日：保质期只对在库的东西有意义 -->
+                <span v-if="item.expire_on && item.status === 'active'">{{ item.expire_on }}</span>
               </p>
-              <p v-if="item.tags.length" class="item-tags">
+              <p v-if="item.ingredient || item.tags.length" class="item-tags">
+                <!-- 食材是链接到「食记」的那层归类，点一下就筛出同食材的东西 -->
+                <span
+                  v-if="item.ingredient"
+                  class="tag-chip tag-chip-sm tag-chip-ing"
+                  role="button"
+                  tabindex="0"
+                  :title="`只看食材「${item.ingredient}」`"
+                  @click.prevent.stop="openIngredient(item.ingredient)"
+                  @keydown.enter.prevent.stop="openIngredient(item.ingredient)"
+                >
+                  食材 {{ item.ingredient }}
+                </span>
                 <span
                   v-for="t in item.tags"
                   :key="t"
@@ -315,7 +360,11 @@ function dueClass(item: Item): string {
                 </span>
               </p>
               <p class="item-badges">
-                <span :class="dueClass(item)">{{ dueText(item) }}</span>
+                <!-- 只有还在库的才谈得上保质期；已出库的标一下归属就够 -->
+                <span v-if="item.status === 'active'" :class="dueClass(item)">
+                  {{ dueText(item) }}
+                </span>
+                <span v-else class="badge">{{ item.status === 'used' ? '已吃掉' : '已扔掉' }}</span>
                 <button
                   v-if="item.status === 'active' && item.qty > 0"
                   class="quick-out"
@@ -332,9 +381,11 @@ function dueClass(item: Item): string {
             <span class="chev" aria-hidden="true" />
           </div>
 
-          <!-- 有到期日才画进度条；起点用生产日期，没有就用入库日 -->
+          <!-- 有到期日才画进度条；起点依次取生产日期 → 添加日期 → 入库日。
+               已吃掉 / 已扔掉的批次不再画：那条保质期已经结束了 -->
           <ExpireBar
-            :start="item.produced_on || item.created_at.slice(0, 10)"
+            v-if="item.status === 'active'"
+            :start="item.produced_on || item.added_on || item.created_at.slice(0, 10)"
             :expire="item.expire_on"
           />
         </RouterLink>

@@ -327,6 +327,14 @@ def create_app(cfg: config.Config) -> web.Application:
     # 分类 / 位置候选对齐：补默认值 + 收编老库里手打的历史值。
     # 放在建表之后、对外服务之前，前端第一次拉 /api/options 就是齐的。
     service.sync_options(cfg)
+    # 食材起步清单：新库才种，靠 meta 标记只种一次（用户删掉的不复活）。
+    # 种子放在这里而不是前端硬编码，是为了让「自动归类」和食记联动开箱可用。
+    try:
+        seeded = service.sync_ingredients(cfg)
+        if seeded:
+            log.info("seeded %d default ingredients", seeded)
+    except Exception:  # noqa: BLE001
+        log.exception("seed ingredients failed")
     # 回收站过期清理 + 无人引用的图片清理。都是后台维护动作，
     # 失败只记日志，不影响启动——宁可留着垃圾，也不能让服务起不来。
     try:

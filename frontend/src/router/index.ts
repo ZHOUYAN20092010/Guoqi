@@ -47,6 +47,13 @@ const router = createRouter({
       meta: { title: '分类与位置' },
     },
     {
+      // 食材：受限词表，商品和批次各挂一个，食记按它判断能不能做菜
+      path: '/ingredients',
+      name: 'ingredients',
+      component: () => import('@/views/IngredientsView.vue'),
+      meta: { title: '食材' },
+    },
+    {
       path: '/print',
       name: 'print',
       component: () => import('@/views/PrintView.vue'),

@@ -20,6 +20,18 @@ export interface Item {
   /** 关联的商品档案 id，0 = 手工散装录入 */
   sku_id: number
   category: string
+  /**
+   * 关联的食材 id，0 = 未归类。
+   * 食材和分类是两层：分类是「乳制品/蔬菜」这种存放分类，
+   * 食材是「鸡蛋/白菜」这种能对上菜谱配料的词，只能从食材表里选。
+   */
+  ingredient_id: number
+  /** 派生：食材名（后端 join 出来的），未归类为空串 */
+  ingredient: string
+  /** 派生：食材大类（蛋奶/蔬菜…），未归类为空串 */
+  ingredient_kind: string
+  /** 派生：食材别名，逗号分隔（给「食记」匹配菜谱用，界面一般不显示） */
+  ingredient_aliases: string
   qty: number
   unit: string
   location: string
@@ -29,8 +41,10 @@ export interface Item {
   group_name: string
   /** 'YYYY-MM-DD'，空字符串表示未标日期 */
   expire_on: string
-  /** 'YYYY-MM-DD'，生产日期；空 = 不知道，进度条退回用入库日 */
+  /** 'YYYY-MM-DD'，生产日期；空 = 不知道，进度条退回用添加日期 */
   produced_on: string
+  /** 'YYYY-MM-DD'，添加（买入/入库）日期；只填到期日时，进度条从这天算 */
+  added_on: string
   /** 派生：关联商品档案的主图，手工条目为空串 */
   image: string
   note: string
@@ -46,6 +60,7 @@ export type ItemDraft = Pick<
   | 'name'
   | 'barcode'
   | 'category'
+  | 'ingredient_id'
   | 'qty'
   | 'unit'
   | 'location'
@@ -65,6 +80,10 @@ export interface Sku {
   code: string
   name: string
   category: string
+  /** 关联食材 id，0 = 未归类。入库时批次会继承它，食记按它算「能做什么菜」 */
+  ingredient_id: number
+  /** 派生：食材名 */
+  ingredient: string
   unit: string
   location: string
   group_id: number
@@ -98,6 +117,7 @@ export type SkuDraft = Pick<
   | 'code'
   | 'name'
   | 'category'
+  | 'ingredient_id'
   | 'unit'
   | 'location'
   | 'group_id'
@@ -176,6 +196,63 @@ export interface BrandsPayload {
 }
 
 /**
+ * 食材：一份**受限**的词表，商品档案和批次各挂一个。
+ *
+ * 和分类（options.category）的区别：
+ * - 分类是存放归类（乳制品/冷冻），自由文本，只影响筛选和统计；
+ * - 食材是具体到能对上菜谱配料的词（鸡蛋/白菜/番茄），只能从这份表里选。
+ *
+ * 为什么要限制：食记按食材名去对菜谱配料，写「鸡蛋」又写「鲜鸡蛋」就会
+ * 把一道菜判成缺料。别名（aliases）用来吸收「西红柿/番茄」这类同义词。
+ */
+export interface Ingredient {
+  id: number
+  name: string
+  /** 食材大类：蛋奶 / 蔬菜 / 菌菇 / 肉类 / 水产 / 主食 / 豆制品 / 水果 / 干货 / 其他 */
+  kind: string
+  /** 别名，逗号分隔的字符串（后端存的就是这个形状） */
+  aliases: string
+  /** 常用单位，可空 */
+  unit: string
+  sort: number
+  /** 在库批次数（侧栏「有几样」看这个） */
+  item_count: number
+  /** 引用它的商品档案数 */
+  sku_count: number
+  created_at?: string
+}
+
+export interface IngredientsPayload {
+  ingredients: Ingredient[]
+  /** 固定的大类顺序，页面按它分组 */
+  kinds: string[]
+  /** 在库但没挂食材的条数（侧栏「未归类」和自动归类提示用） */
+  untagged: number
+}
+
+/** 自动归类的结果：dry_run = true 时只试算，库里的数据没动 */
+export interface AutoAssignResult {
+  applied: number
+  matched: number
+  ambiguous: number
+  scanned: number
+  dry_run: boolean
+  examples: {
+    target: 'item' | 'sku'
+    id: number
+    name: string
+    ingredient_id: number
+    ingredient: string
+  }[]
+  ambiguous_examples: {
+    target: 'item' | 'sku'
+    id: number
+    name: string
+    candidates: string[]
+  }[]
+}
+
+/**
  * 分类 / 位置候选。
  *
  * items 和 skus 上存的仍然是文本，这里只是「下拉里有哪些可选」的字典，
@@ -219,6 +296,8 @@ export interface ImportResult {
   skus: number
   /** 品牌数。旧备份没有这段，后端会回 0 */
   brands?: number
+  /** 食材数。v6 及更早的备份没有这段，返回 0 且保留现有食材表 */
+  ingredients?: number
   tags: number
   links: number
   catalog: 'replaced' | 'kept'

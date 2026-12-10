@@ -57,9 +57,13 @@ interface FormState {
   unit: string
   category: string
   location: string
+  /** 食材：只能从食材表里选，0 = 未归类（食记只能按名称兜底） */
+  ingredient_id: number
   group_id: number
   expire_on: string
   produced_on: string
+  /** 添加日期：只填到期日时的进度起点，默认今天，可改成实际买入日 */
+  added_on: string
   barcode: string
   note: string
   status: ItemStatus
@@ -71,12 +75,29 @@ const form = reactive<FormState>({
   unit: '件',
   category: '',
   location: '',
+  ingredient_id: 0,
   group_id: 0,
   expire_on: '',
   produced_on: '',
+  added_on: dateStr(0),
   barcode: '',
   note: '',
   status: 'active',
+})
+
+/**
+ * 食材下拉按大类分组。食材表可能有几十项，平铺的话用户得从头扫到底。
+ * 顺序用 store.ingredientKinds（后端固定顺序），不按中文名排。
+ */
+const ingredientGroups = computed(() => {
+  const order = store.ingredientKinds
+  return order
+    .map((kind) => ({
+      kind,
+      label: kind || '未分类',
+      items: store.ingredients.filter((item) => item.kind === kind),
+    }))
+    .filter((group) => group.items.length > 0)
 })
 
 /**
@@ -133,9 +154,12 @@ const statusTabs: { key: ItemStatus; label: string }[] = [
 // 日期
 // ---------------------------------------------------------------------------
 
-/** 录入时的进度预览：起点取生产日期，没有就用入库日 */
+/** 录入时的进度预览：区间模式用生产日期，只填到期日用添加日期 */
 const preview = computed(() =>
-  expireProgress(dateMode.value === 'range' ? form.produced_on : baseStart.value, form.expire_on),
+  expireProgress(
+    dateMode.value === 'range' ? form.produced_on : form.added_on || baseStart.value,
+    form.expire_on,
+  ),
 )
 
 /** 到期日下方的实时提示：让用户在保存前就知道这条会在清单里显示成什么。 */
@@ -171,9 +195,12 @@ async function loadItem(id: number) {
       unit: item.unit || '件',
       category: item.category,
       location: item.location,
+      ingredient_id: item.ingredient_id || 0,
       group_id: item.group_id,
       expire_on: item.expire_on,
       produced_on: item.produced_on || '',
+      // 老数据没有 added_on（后端迁移会用 created_at 回填），这里再兜一层
+      added_on: item.added_on || item.created_at.slice(0, 10),
       barcode: item.barcode,
       note: item.note,
       status: item.status,
@@ -227,6 +254,8 @@ async function prefillByBarcode(barcode: string) {
 onMounted(() => {
   // 分组下拉的数据；失败也不影响填表，只是选项少
   void store.fetchGroups()
+  // 食材下拉：表是手动维护的，拉不到就只剩「未归类」，保存本身不受影响
+  void store.fetchIngredients()
 
   if (isEdit.value) {
     void loadItem(itemId.value)
@@ -269,12 +298,16 @@ async function save() {
     barcode: form.barcode.trim(),
     category: form.category.trim(),
     location: form.location.trim(),
+    // 食材只发 id：名称由后端 join，改了食材名所有记录自动跟着变
+    ingredient_id: Number(form.ingredient_id) || 0,
     unit: form.unit.trim() || '件',
     qty: Number(form.qty),
     group_id: Number(form.group_id) || 0,
     expire_on: form.expire_on,
     // 只填到期日时明确发空串：切换过模式但没保存的那份生产日期不该偷偷写进去
     produced_on: dateMode.value === 'range' ? form.produced_on : '',
+    // 添加日期一直带上：区间模式下它是兜底起点，只填到期日时它就是进度起点
+    added_on: form.added_on,
     note: form.note.trim(),
     status: form.status,
   }
@@ -448,6 +481,27 @@ function goBack() {
               <option v-for="g in store.groups" :key="g.id" :value="g.id">{{ g.name }}</option>
             </select>
           </label>
+
+          <div class="field">
+            <span class="field-label">食材</span>
+            <!-- 只能选，不许手打：多一个「鲜鸡蛋」这种同义词，食记就会判成缺料 -->
+            <select v-model.number="form.ingredient_id" aria-label="食材">
+              <option :value="0">未归类</option>
+              <optgroup
+                v-for="group in ingredientGroups"
+                :key="group.kind || 'none'"
+                :label="group.label"
+              >
+                <option v-for="ing in group.items" :key="ing.id" :value="ing.id">
+                  {{ ing.name }}
+                </option>
+              </optgroup>
+            </select>
+            <span class="field-hint">
+              食记按食材判断哪些菜能做；表里没有的先去
+              <RouterLink class="link" to="/ingredients">食材管理</RouterLink> 加
+            </span>
+          </div>
         </div>
       </section>
 
@@ -482,7 +536,7 @@ function goBack() {
               {{
                 dateMode === 'range'
                   ? '两个日期都填，清单里按保质期画进度条'
-                  : '包装上只有到期日就选这个，进度从入库那天算起'
+                  : '包装上只有到期日就选这个，进度从添加日期算起'
               }}
             </span>
           </div>
@@ -494,6 +548,13 @@ function goBack() {
               type="date"
               :max="form.expire_on || undefined"
             />
+          </label>
+
+          <!-- 只填到期日时，进度条得有个起点：默认今天，买了好几天才补录就改一下 -->
+          <label v-else class="field">
+            <span class="field-label">添加日期</span>
+            <input v-model="form.added_on" type="date" :max="form.expire_on || dateStr(0)" />
+            <span class="field-hint">进度从这天算到到期日，默认今天</span>
           </label>
 
           <div class="field">
@@ -529,7 +590,7 @@ function goBack() {
           <div v-if="form.expire_on" class="field">
             <span class="field-label">保质期进度</span>
             <ExpireBar
-              :start="dateMode === 'range' ? form.produced_on : baseStart"
+              :start="dateMode === 'range' ? form.produced_on : form.added_on || baseStart"
               :expire="form.expire_on"
             />
           </div>

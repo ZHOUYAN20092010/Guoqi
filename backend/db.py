@@ -47,6 +47,27 @@ CREATE TABLE IF NOT EXISTS brands (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_brands_name ON brands(name);
 CREATE INDEX IF NOT EXISTS idx_brands_category ON brands(category);
 
+-- 食材字典：商品（skus）和批次（items）各挂一个，是「食记」判断能不能做菜的桥。
+--
+-- 和 options.category 的区别（别混）：
+-- - category 是粗放的存放分类（乳制品 / 冷冻 / 调味），自由文本，只影响统计和筛选；
+-- - ingredients 是具体到能对上菜谱配料的词（鸡蛋 / 白菜 / 番茄），**只能从这张表里选**。
+--   菜谱写「西红柿 2 个」能命中「番茄」，靠的就是这里的 aliases。
+--
+-- 为什么存 id 而不是文本：食材名要能改（「番茄」改成「西红柿」）而不影响历史，
+-- 食记那边也只需要一个稳定的名字，不需要跟着商品名去猜。
+CREATE TABLE IF NOT EXISTS ingredients (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,                 -- 食材名，唯一，如 鸡蛋
+    kind       TEXT NOT NULL DEFAULT '',      -- 食材大类：蛋奶 / 蔬菜 / 肉类 …（固定几个，不给自由填）
+    aliases    TEXT NOT NULL DEFAULT '',      -- 别名，逗号分隔：西红柿,番茄
+    unit       TEXT NOT NULL DEFAULT '',      -- 常用单位，可空
+    sort       INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ingredients_name ON ingredients(name);
+CREATE INDEX IF NOT EXISTS idx_ingredients_kind ON ingredients(kind);
+
 -- 分类 / 位置的候选字典。
 -- 为什么物品和商品上还存文本、却要这张表：
 -- 两个字段从来都是「随手打」，写「乳品」也写「乳制品」，筛选和统计就裂成两组。
@@ -90,11 +111,12 @@ CREATE TABLE IF NOT EXISTS skus (
     location        TEXT NOT NULL DEFAULT '',
     group_id        INTEGER NOT NULL DEFAULT 0,
     shelf_life_days INTEGER NOT NULL DEFAULT 0,    -- 默认保质期天数，0 = 不自动算到期日
-    note            TEXT NOT NULL DEFAULT '',
+    note            TEXT NOT NULL DEFAULT '',      -- 备注
+    ingredient_id   INTEGER NOT NULL DEFAULT 0,    -- 关联食材，0 = 未归类（食记只能按名称兜底）
     created_at      TEXT NOT NULL DEFAULT '',
     updated_at      TEXT NOT NULL DEFAULT ''
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_skus_code ON skus(code);
+CREATE INDEX IF NOT EXISTS idx_skus_code ON skus(code);
 
 CREATE TABLE IF NOT EXISTS items (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -108,7 +130,9 @@ CREATE TABLE IF NOT EXISTS items (
     group_id   INTEGER NOT NULL DEFAULT 0,    -- 所属分组，0 = 未分组（不设外键，删组时手动归零）
     expire_on  TEXT NOT NULL DEFAULT '',      -- 到期日 YYYY-MM-DD，空 = 未标日期
     produced_on TEXT NOT NULL DEFAULT '',     -- 生产日期 YYYY-MM-DD，空 = 不知道；有它才算得准保质期进度
+    added_on   TEXT NOT NULL DEFAULT '',      -- 添加（买入/入库）日期 YYYY-MM-DD；只填到期日时，进度从这天算
     note       TEXT NOT NULL DEFAULT '',      -- 备注
+    ingredient_id INTEGER NOT NULL DEFAULT 0, -- 关联食材，0 = 未归类（食记只能按名称兜底）
     status     TEXT NOT NULL DEFAULT 'active',-- active | used | tossed
     created_at TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT ''
@@ -159,6 +183,8 @@ CREATE INDEX IF NOT EXISTS idx_logs_day ON stock_logs(day);
 _POST_MIGRATION_SQL = """
 CREATE INDEX IF NOT EXISTS idx_items_group ON items(group_id);
 CREATE INDEX IF NOT EXISTS idx_items_sku ON items(sku_id);
+CREATE INDEX IF NOT EXISTS idx_items_ingredient ON items(ingredient_id);
+CREATE INDEX IF NOT EXISTS idx_skus_ingredient ON skus(ingredient_id);
 """
 
 # 轻量迁移：老库（表已存在但缺列）在这里补列，避免每次加字段都删库。
@@ -171,8 +197,15 @@ _MIGRATIONS: tuple[tuple[str, str, str], ...] = (
     ("skus", "brand_id", "INTEGER NOT NULL DEFAULT 0"),
     ("skus", "image", "TEXT NOT NULL DEFAULT ''"),
     # 生产日期。只在「从生产日期到到期日」这种录入方式下才有值；
-    # 留空时前端拿 created_at 当起点，进度条照样能画，只是不那么准。
+    # 留空时前端拿 added_on / created_at 当起点，进度条照样能画。
     ("items", "produced_on", "TEXT NOT NULL DEFAULT ''"),
+    # 添加日期。包装上只有到期日时，进度得有个起点；用户还能填成实际买入日，
+    # 不然今天录入的东西进度永远是 0%。
+    ("items", "added_on", "TEXT NOT NULL DEFAULT ''"),
+    # 食材（食材字典的 id）。老数据一律 0 = 未归类，先保持原样，
+    # 由管理页的「按名称自动归类」一次性补上，别在启动时猜名字污染数据。
+    ("items", "ingredient_id", "INTEGER NOT NULL DEFAULT 0"),
+    ("skus", "ingredient_id", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 
@@ -217,4 +250,11 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
         if column not in existing:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+    # 补完列再回填：老条目没有 added_on，用入库时间的前 10 位顶上，
+    # 这样「只填到期日」的历史数据也能画进度，而且和以前看到的口径一致。
+    conn.execute(
+        "UPDATE items SET added_on = substr(created_at, 1, 10)"
+        " WHERE added_on = '' AND created_at != ''"
+    )
     conn.executescript(_POST_MIGRATION_SQL)

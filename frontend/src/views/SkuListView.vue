@@ -385,6 +385,10 @@ async function applyTag(tag: Tag) {
                 >
                   {{ s.brand }}
                 </span>
+                <!-- 食材是给「食记」用的归类，不属于标签，所以只做展示不带点击 -->
+                <span v-if="s.ingredient" class="ing-chip" :title="`食材：${s.ingredient}`">
+                  {{ s.ingredient }}
+                </span>
                 <span v-if="s.location">{{ s.location }}</span>
               </p>
               <p v-if="s.tags.length" class="item-tags">

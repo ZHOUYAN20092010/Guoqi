@@ -101,16 +101,19 @@ async def ready(request: web.Request) -> web.Response:
 
 async def list_items(request: web.Request) -> web.Response:
     """
-    GET /api/items?filter=active&q=牛奶
+    GET /api/items?filter=active&q=牛奶&group=2&ingredient=5
 
-    filter: active | soon | expired | used | tossed
-    q     : 名称 / 条码 / 位置模糊搜索
+    filter    : active | soon | expired | used | tossed
+    q         : 名称 / 条码 / 位置模糊搜索
+    group     : all | none | 分组 id
+    ingredient: all | none | 食材 id（侧栏「食材」段点进来时用）
     """
     items = service.list_items(
         _cfg(request),
         filter_key=request.query.get("filter", "active"),
         keyword=request.query.get("q", ""),
         group=request.query.get("group", "all"),
+        ingredient=request.query.get("ingredient", "all"),
     )
     return web.json_response(items)
 
@@ -440,6 +443,55 @@ async def delete_brand(request: web.Request) -> web.Response:
 
 
 # ---------------------------------------------------------------------------
+# 食材：受限词表，商品和批次挂一个，食记按它判断能不能做菜
+# ---------------------------------------------------------------------------
+
+
+def _ingredient_id(request: web.Request) -> int:
+    try:
+        return int(request.match_info["ingredient_id"])
+    except (KeyError, ValueError) as exc:
+        raise ApiError(400, "ingredient_id 必须是整数") from exc
+
+
+async def list_ingredients(request: web.Request) -> web.Response:
+    """GET /api/ingredients —— {ingredients: [{id,name,kind,aliases,item_count,sku_count}], kinds}"""
+    return web.json_response(service.list_ingredients(_cfg(request)))
+
+
+async def create_ingredient(request: web.Request) -> web.Response:
+    """POST /api/ingredients —— 同名返回已有的那条（created=false，200），不报错。"""
+    ingredient = service.create_ingredient(_cfg(request), await _json(request))
+    return web.json_response(ingredient, status=201 if ingredient.get("created") else 200)
+
+
+async def update_ingredient(request: web.Request) -> web.Response:
+    """PATCH /api/ingredients/{id} —— 改名 / 换大类 / 改别名。"""
+    ingredient = service.update_ingredient(
+        _cfg(request), _ingredient_id(request), await _json(request)
+    )
+    return web.json_response(ingredient)
+
+
+async def delete_ingredient(request: web.Request) -> web.Response:
+    """DELETE /api/ingredients/{id} —— 还有记录在用时 409。"""
+    return web.json_response(
+        service.delete_ingredient(_cfg(request), _ingredient_id(request))
+    )
+
+
+async def auto_assign_ingredients(request: web.Request) -> web.Response:
+    """
+    POST /api/ingredients/auto-assign —— 按名称给未归类的记录挂食材。
+
+    请求：{"apply": false} 只试算；true 才写库。返回 matched / ambiguous / examples。
+    """
+    return web.json_response(
+        service.auto_assign_ingredients(_cfg(request), await _json(request))
+    )
+
+
+# ---------------------------------------------------------------------------
 # 分类 / 位置候选字典
 # ---------------------------------------------------------------------------
 
@@ -558,6 +610,14 @@ def register(app: web.Application) -> None:
     router.add_post("/api/brands", create_brand)
     router.add_patch("/api/brands/{brand_id}", update_brand)
     router.add_delete("/api/brands/{brand_id}", delete_brand)
+
+    # 食材：auto-assign 是固定路径，必须写在 /{ingredient_id} 之前（不同动词也一样，
+    # 免得以后改成 GET 时被当成一个 id）
+    router.add_get("/api/ingredients", list_ingredients)
+    router.add_post("/api/ingredients", create_ingredient)
+    router.add_post("/api/ingredients/auto-assign", auto_assign_ingredients)
+    router.add_patch("/api/ingredients/{ingredient_id}", update_ingredient)
+    router.add_delete("/api/ingredients/{ingredient_id}", delete_ingredient)
 
     router.add_get("/api/options", list_options)
     router.add_post("/api/options", create_option)

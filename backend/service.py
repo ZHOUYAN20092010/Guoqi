@@ -44,6 +44,12 @@ MAX_BRAND_NAME_LEN = 24
 MAX_BRAND_CATEGORY_LEN = 12
 # 分类 / 位置的名字。比品牌名短一点就够（「速冻食品」「冰箱冷藏」都是 4 字）
 MAX_OPTION_NAME_LEN = 20
+# 食材名必须短且干净：「娃娃菜」3 字、「金针菇」3 字，超过 8 字基本是写成了商品名。
+# 名字里不许有空格、标点、括号——食记那边是按这些词去对菜谱配料的，
+# 多一个「（散装）」就永远对不上。
+MAX_INGREDIENT_NAME_LEN = 8
+MAX_INGREDIENT_ALIASES = 4
+INGREDIENT_NAME_RE = re.compile(r"^[\u4e00-\u9fa5A-Za-z0-9]+$")
 # 主图上限 5MB：前端已经压到 200KB 上下，留这个余量是防别的客户端直接怼原图
 MAX_MEDIA_BYTES = 5 * 1024 * 1024
 MEDIA_MIME_EXT = {
@@ -141,7 +147,7 @@ def _clean(payload: Any, *, partial: bool) -> dict[str, Any]:
             if qty < 0 or qty > MAX_QTY:
                 raise ApiError(400, f"qty 需在 0 ~ {MAX_QTY} 之间")
             data[col] = qty
-        elif col in ("expire_on", "produced_on"):
+        elif col in ("expire_on", "produced_on", "added_on"):
             text = str(value or "").strip()
             if text:
                 try:
@@ -168,6 +174,16 @@ def _clean(payload: Any, *, partial: bool) -> dict[str, Any]:
             if sku_id < 0:
                 raise ApiError(400, "sku_id 不能为负")
             data[col] = sku_id
+        elif col == "ingredient_id":
+            # 0 = 未归类。不校验食材是否存在：删食材会被「还有记录在用」拦住，
+            # 前端下拉也只给已有食材，多一次查询不值当。
+            try:
+                ingredient_id = int(value or 0)
+            except (TypeError, ValueError) as exc:
+                raise ApiError(400, "ingredient_id 必须是整数") from exc
+            if ingredient_id < 0:
+                raise ApiError(400, "ingredient_id 不能为负")
+            data[col] = ingredient_id
         elif col == "status":
             status = str(value or "").strip()
             if status not in ALLOWED_STATUS:
@@ -189,7 +205,7 @@ def _clean(payload: Any, *, partial: bool) -> dict[str, Any]:
         for col in repository.COLUMNS:
             if col == "qty":
                 data.setdefault(col, 1.0)
-            elif col in ("group_id", "sku_id"):
+            elif col in ("group_id", "sku_id", "ingredient_id"):
                 data.setdefault(col, 0)
             else:
                 data.setdefault(col, "")
@@ -233,14 +249,27 @@ def parse_group(raw: str) -> int | None:
     return int(text)
 
 
+def parse_ingredient(raw: str) -> int | None:
+    """把查询参数 ingredient 转成 ingredient_id。语义和 parse_group 完全一致。"""
+    text = str(raw or "all").strip().lower()
+    if text in {"", "all"}:
+        return None
+    if text in {"none", "0"}:
+        return 0
+    if not text.isdigit():
+        raise ApiError(400, "ingredient 只能是 all / none / 食材 id")
+    return int(text)
+
+
 def list_items(
-    cfg: Any, filter_key: str, keyword: str, group: str = "all"
+    cfg: Any, filter_key: str, keyword: str, group: str = "all", ingredient: str = "all"
 ) -> list[dict[str, Any]]:
-    """按分组 + 筛选 + 关键词取清单。filter 的语义见 repository.list_items 注释。"""
+    """按分组 + 食材 + 筛选 + 关键词取清单。filter 的语义见 repository.list_items 注释。"""
     if filter_key not in {"active", "used", "tossed", "soon", "expired"}:
         raise ApiError(400, "filter 取值不合法")
 
     group_id = parse_group(group)
+    ingredient_id = parse_ingredient(ingredient)
     today = today_str()
     with db.connect(cfg.db_path) as conn:
         rows = repository.list_items(
@@ -250,6 +279,7 @@ def list_items(
             today=today,
             soon_until=soon_until(today, cfg.soon_days),
             group_id=group_id,
+            ingredient_id=ingredient_id,
         )
         # 标签是挂在商品档案上的，批次通过 sku_id 借过来展示。
         # 手工散装录入（sku_id = 0）没有标签，这里给空数组，前端不用判 undefined。
@@ -278,6 +308,12 @@ def create_item(cfg: Any, payload: Any) -> dict[str, Any]:
     """新建。返回落库后的完整记录（带 id 和时间戳）。"""
     data = _clean(payload, partial=False)
     _check_dates(data)
+    # 没填添加日期就记成今天：只填到期日时，进度条从这天开始算
+    if not str(data.get("added_on") or ""):
+        data["added_on"] = date.today().isoformat()
+    # 新建就填 0 件，说明是"已经吃完"的记录，别留一条 0 件在库
+    if float(data.get("qty") or 0) <= 1e-9 and str(data.get("status")) == "active":
+        data["status"] = "used"
     data["created_at"] = now_str()
     data["updated_at"] = data["created_at"]
 
@@ -309,6 +345,11 @@ def update_item(cfg: Any, item_id: int, payload: Any) -> dict[str, Any]:
             raise ApiError(404, "条目不存在")
         merged = {**existing, **data, "updated_at": stamp}
         _check_dates(merged)
+        # 数量改成 0 就等于吃完了：自动归到「吃掉」。
+        # 编辑页只改数量、改不到状态，原来会把 0 件条目留在「在库」里，
+        # 用户看着像没保存成功。显式选了「扔掉」就尊重用户的选择。
+        if float(merged.get("qty") or 0) <= 1e-9 and str(merged.get("status")) == "active":
+            merged["status"] = "used"
         repository.update_item(conn, item_id, merged)
         updated = repository.get_item(conn, item_id)
 
@@ -620,7 +661,7 @@ def _clean_sku(payload: Any, *, partial: bool) -> dict[str, Any]:
             if days < 0 or days > MAX_SHELF_LIFE_DAYS:
                 raise ApiError(400, f"保质期天数需在 0 ~ {MAX_SHELF_LIFE_DAYS} 之间")
             data[col] = days
-        elif col in ("group_id", "brand_id"):
+        elif col in ("group_id", "brand_id", "ingredient_id"):
             try:
                 target = int(value or 0)
             except (TypeError, ValueError) as exc:
@@ -647,7 +688,10 @@ def _clean_sku(payload: Any, *, partial: bool) -> dict[str, Any]:
         data.setdefault("group_id", 0)
         data.setdefault("shelf_life_days", 0)
         for col in repository.SKU_COLUMNS:
-            data.setdefault(col, 0 if col in ("group_id", "shelf_life_days") else "")
+            data.setdefault(
+                col,
+                0 if col in ("group_id", "shelf_life_days", "brand_id", "ingredient_id") else "",
+            )
 
     return data
 
@@ -1179,6 +1223,424 @@ def delete_brand(cfg: Any, brand_id: int) -> dict[str, int]:
 
 
 # ---------------------------------------------------------------------------
+# 食材：一份受限的词表，商品和批次挂一个，食记按它判断「这道菜能不能做」
+# ---------------------------------------------------------------------------
+#
+# 三条约束都是刻意的：
+# 1. **名字只能从这份表里选**：录入页是下拉不是文本框。写「鸡蛋」又写「鲜鸡蛋」，
+#    食记那边就会把一道菜判成缺料——这件事只能靠词表统一，靠人自觉不现实。
+# 2. **名字格式受限**：≤8 字，只允许汉字 / 字母 / 数字，不许空格、括号、标点。
+#    菜谱配料写成「鸡蛋（约 2 个）」是常态，食材名里带括号就永远对不上。
+# 3. **大类固定几档**：分得太细没人维护，太粗又起不到归类作用。
+#
+# 为什么记录上存 id：食材名要能改（「番茄」改成「西红柿」）而历史记录跟着变，
+# 只存文本就得像 options 那样批量回写，容易漏。
+
+INGREDIENT_KINDS = (
+    "蛋奶",
+    "蔬菜",
+    "菌菇",
+    "肉类",
+    "水产",
+    "主食",
+    "豆制品",
+    "水果",
+    "干货",
+    "其他",
+)
+
+# 首次启动的起步清单（name, kind, 别名）。
+# 为什么要种：食材表是手动添加的，但空着的话「按名称自动归类」和食记联动都没法用，
+# 用户得先手打几十个词才能看到效果。这里只给一份常见的起点，可以改、可以删。
+# 别名是给菜谱用的：「西红柿 2 个」要能对上「番茄」。
+DEFAULT_INGREDIENTS: tuple[tuple[str, str, str], ...] = (
+    ("鸡蛋", "蛋奶", "蛋,土鸡蛋,鸡蛋液"),
+    ("鸭蛋", "蛋奶", "咸鸭蛋"),
+    ("牛奶", "蛋奶", "纯牛奶,鲜牛奶"),
+    ("酸奶", "蛋奶", ""),
+    ("黄油", "蛋奶", ""),
+    ("奶酪", "蛋奶", "芝士,干酪"),
+    ("淡奶油", "蛋奶", "奶油"),
+    ("白菜", "蔬菜", "大白菜"),
+    ("娃娃菜", "蔬菜", "小白菜"),
+    ("生菜", "蔬菜", "油麦菜"),
+    ("菠菜", "蔬菜", ""),
+    ("油菜", "蔬菜", "青菜,小油菜"),
+    ("芹菜", "蔬菜", "西芹"),
+    ("韭菜", "蔬菜", ""),
+    ("西兰花", "蔬菜", "西蓝花"),
+    ("花菜", "蔬菜", "菜花"),
+    ("土豆", "蔬菜", "马铃薯,洋芋"),
+    ("胡萝卜", "蔬菜", ""),
+    ("白萝卜", "蔬菜", "萝卜"),
+    ("黄瓜", "蔬菜", ""),
+    ("番茄", "蔬菜", "西红柿"),
+    ("茄子", "蔬菜", ""),
+    ("青椒", "蔬菜", "柿子椒"),
+    ("尖椒", "蔬菜", "辣椒"),
+    ("洋葱", "蔬菜", ""),
+    ("南瓜", "蔬菜", ""),
+    ("冬瓜", "蔬菜", ""),
+    ("莲藕", "蔬菜", "藕"),
+    ("玉米", "蔬菜", "玉米粒"),
+    ("豆角", "蔬菜", "四季豆,豇豆"),
+    ("山药", "蔬菜", ""),
+    ("苦瓜", "蔬菜", ""),
+    ("西葫芦", "蔬菜", ""),
+    ("香菇", "菌菇", ""),
+    ("蘑菇", "菌菇", "口蘑,平菇"),
+    ("金针菇", "菌菇", ""),
+    ("木耳", "菌菇", "黑木耳"),
+    ("银耳", "菌菇", ""),
+    ("猪肉", "肉类", "五花肉,里脊肉,猪里脊"),
+    ("牛肉", "肉类", "牛腩,肥牛"),
+    ("羊肉", "肉类", "羊肉片"),
+    ("鸡肉", "肉类", "鸡腿,鸡胸,鸡翅"),
+    ("排骨", "肉类", "猪排骨"),
+    ("培根", "肉类", ""),
+    ("火腿", "肉类", "火腿肠"),
+    ("香肠", "肉类", "腊肠"),
+    ("鱼", "水产", "鲈鱼,草鱼,鲫鱼,带鱼"),
+    ("虾", "水产", "虾仁,基围虾"),
+    ("蟹", "水产", "螃蟹"),
+    ("蛤蜊", "水产", "花蛤"),
+    ("大米", "主食", "香米,东北米"),
+    ("面粉", "主食", "中筋面粉"),
+    ("面条", "主食", "挂面,拉面"),
+    ("馒头", "主食", ""),
+    ("饺子皮", "主食", "馄饨皮"),
+    ("面包", "主食", "吐司"),
+    ("粉丝", "主食", "粉条,冬粉"),
+    ("年糕", "主食", ""),
+    ("豆腐", "豆制品", "嫩豆腐,老豆腐,北豆腐"),
+    ("豆干", "豆制品", "香干"),
+    ("腐竹", "豆制品", ""),
+    ("豆浆", "豆制品", ""),
+    ("苹果", "水果", ""),
+    ("香蕉", "水果", ""),
+    ("橙子", "水果", "橙,脐橙"),
+    ("柠檬", "水果", ""),
+    ("草莓", "水果", ""),
+    ("西瓜", "水果", ""),
+    ("葡萄", "水果", ""),
+    ("梨", "水果", "雪梨"),
+    ("紫菜", "干货", "海苔"),
+    ("虾皮", "干货", ""),
+    ("花生", "干货", "花生米"),
+    ("芝麻", "干货", ""),
+    ("红枣", "干货", "大枣"),
+    ("枸杞", "干货", ""),
+)
+
+# meta 表里的标记：起步清单种过了没有。有了它，用户删掉的默认食材才不会重启复活。
+INGREDIENTS_SEED_KEY = "ingredients_seed"
+
+
+def _ingredient_text(raw: Any, *, label: str = "食材名") -> str:
+    """食材名 / 别名的格式校验。规则见本节开头第 2 条。"""
+    name = str(raw or "").strip()
+    if not name:
+        raise ApiError(400, f"{label}不能为空")
+    if len(name) > MAX_INGREDIENT_NAME_LEN:
+        raise ApiError(400, f"{label}最长 {MAX_INGREDIENT_NAME_LEN} 字，写具体食材而不是商品名")
+    if not INGREDIENT_NAME_RE.match(name):
+        raise ApiError(400, f"{label}只能是汉字、字母或数字，不要空格、括号和标点")
+    return name
+
+
+def _ingredient_aliases(raw: Any, name: str) -> list[str]:
+    """别名：接受数组或逗号分隔的字符串。去空、去重、去掉和正名重复的。"""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        raw = re.split(r"[,，、;；\s]+", raw)
+    if not isinstance(raw, list):
+        raise ApiError(400, "aliases 必须是数组或逗号分隔的字符串")
+    out: list[str] = []
+    for item in raw:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        text = _ingredient_text(text, label="别名")
+        if text == name or text in out:
+            continue
+        if len(out) >= MAX_INGREDIENT_ALIASES:
+            raise ApiError(400, f"一个食材最多 {MAX_INGREDIENT_ALIASES} 个别名")
+        out.append(text)
+    return out
+
+
+def _ingredient_kind(raw: Any) -> str:
+    """大类只能是固定几档，留空 = 未分类（管理页排在最后）。"""
+    kind = str(raw or "").strip()
+    if kind and kind not in INGREDIENT_KINDS:
+        raise ApiError(400, f"食材大类只能是：{'、'.join(INGREDIENT_KINDS)}")
+    return kind
+
+
+def list_ingredients(cfg: Any) -> dict[str, Any]:
+    """
+    食材表 + 每项的引用数。
+
+    item_count 是在库批次数（侧栏「有几样东西」按它算），
+    sku_count 是商品档案数（管理页显示「被多少商品用到」）。
+    """
+    with db.connect(cfg.db_path) as conn:
+        rows = repository.list_ingredients(conn)
+        untagged = repository.count_untagged_active(conn)
+    # 大类按固定顺序排（蛋奶 → 蔬菜 → …），没归类的沉底；
+    # 同一类里保持插入顺序，不要按中文名再排一次——用户是自己一个个加的
+    order = {kind: index for index, kind in enumerate(INGREDIENT_KINDS)}
+    rows.sort(key=lambda row: (order.get(str(row["kind"]), len(order)), int(row["sort"])))
+    return {"ingredients": rows, "kinds": list(INGREDIENT_KINDS), "untagged": untagged}
+
+
+def create_ingredient(cfg: Any, payload: Any) -> dict[str, Any]:
+    """
+    新建食材。同名的直接返回已有的那条（created=false）。
+
+    为什么不报错：录入页的「＋新建食材」可能被连点两下，
+    报个「已存在」纯属添堵；返回已有 id 让表单直接选中它更顺。
+    """
+    if not isinstance(payload, dict):
+        raise ApiError(400, "请求体必须是 JSON 对象")
+    name = _ingredient_text(payload.get("name"))
+    kind = _ingredient_kind(payload.get("kind"))
+    aliases = _ingredient_aliases(payload.get("aliases"), name)
+    unit = str(payload.get("unit") or "").strip()[:8]
+
+    with db.connect(cfg.db_path) as conn:
+        found = repository.find_ingredient_by_name(conn, name)
+        if found is not None:
+            row = repository.get_ingredient(conn, int(found["id"]))
+            assert row is not None
+            return {**row, "created": False}
+        ingredient_id = repository.insert_ingredient(
+            conn,
+            name,
+            kind,
+            ",".join(aliases),
+            unit,
+            repository.max_ingredient_sort(conn) + 1,
+            now_str(),
+        )
+        created = repository.get_ingredient(conn, ingredient_id)
+    assert created is not None
+    return {**created, "created": True}
+
+
+def update_ingredient(cfg: Any, ingredient_id: int, payload: Any) -> dict[str, Any]:
+    """
+    改名 / 换大类 / 改别名。记录上存的是 id，改完所有记录自动跟着变。
+
+    改名是最危险的一步（食记按名字对菜谱），但仍然允许：
+    用户可能把「番茄」统一成「西红柿」，那是他的自由，改了会立刻生效。
+    """
+    if not isinstance(payload, dict):
+        raise ApiError(400, "请求体必须是 JSON 对象")
+    with db.connect(cfg.db_path) as conn:
+        existing = repository.get_ingredient(conn, ingredient_id)
+        if existing is None:
+            raise ApiError(404, "食材不存在")
+        name = (
+            _ingredient_text(payload.get("name"))
+            if "name" in payload
+            else str(existing["name"])
+        )
+        if name != str(existing["name"]):
+            if repository.find_ingredient_by_name(conn, name, exclude_id=ingredient_id):
+                raise ApiError(400, f"已经有「{name}」这个食材了")
+        kind = (
+            _ingredient_kind(payload.get("kind"))
+            if "kind" in payload
+            else str(existing["kind"])
+        )
+        aliases = (
+            _ingredient_aliases(payload.get("aliases"), name)
+            if "aliases" in payload
+            else [a for a in str(existing["aliases"]).split(",") if a]
+        )
+        unit = (
+            str(payload.get("unit") or "").strip()[:8]
+            if "unit" in payload
+            else str(existing["unit"])
+        )
+        repository.update_ingredient(conn, ingredient_id, name, kind, ",".join(aliases), unit)
+        updated = repository.get_ingredient(conn, ingredient_id)
+    assert updated is not None
+    return updated
+
+
+def delete_ingredient(cfg: Any, ingredient_id: int) -> dict[str, Any]:
+    """
+    删食材。还有记录在用时直接 409——和有「分类候选」的删除口径不同：
+    食材是强约束的关系（食记靠它对菜谱），悄悄把记录解除归类等于让那道菜突然缺料。
+    """
+    with db.connect(cfg.db_path) as conn:
+        existing = repository.get_ingredient(conn, ingredient_id)
+        if existing is None:
+            raise ApiError(404, "食材不存在")
+        usage = repository.count_ingredient_usage(conn, ingredient_id)
+        if usage:
+            raise ApiError(
+                409,
+                f"还有 {usage} 条记录在用「{existing['name']}」，先把它们的食材改成别的再删",
+            )
+        repository.delete_ingredient(conn, ingredient_id)
+    return {"deleted": ingredient_id, "name": str(existing["name"])}
+
+
+# 自动归类：把批次和商品名的括号、空格、标点去掉，再用「最长命中」去对食材名和别名。
+# 单字不参与包含匹配（防止「油」吃到「油麦菜」），这和食记那边的口径一致。
+_FOOD_NOISE = re.compile(r"[（(【\[][^)）】\]]*[)）】\]]")
+_FOOD_PUNCT = re.compile(r"[\s·\-—_/\\,，.。、:：;；'\"“”‘’]+")
+
+
+def _norm_food(text: str) -> str:
+    """食材 / 记录名的归一化：去括号补充、去标点空白、转小写。"""
+    body = _FOOD_NOISE.sub("", text or "")
+    return _FOOD_PUNCT.sub("", body).lower()
+
+
+def _guess_ingredient(record_name: str, ingredients: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """
+    猜一条记录该归到哪个食材。
+
+    打分规则（分高者胜）：
+    - 完全相等：100 + 长度，越长越具体（「娃娃菜」胜过「白菜」的包含关系）；
+    - 包含：命中词的长度，「鸡蛋」在「土鸡蛋」里得 2 分；
+    同分且是**不同食材**就算ambiguous，宁可不归类也不猜错。
+    """
+    target = _norm_food(record_name)
+    if not target:
+        return None
+
+    best_score = 0
+    best: list[dict[str, Any]] = []
+    for ingredient in ingredients:
+        terms = [str(ingredient["name"])]
+        terms.extend(a for a in str(ingredient.get("aliases") or "").split(",") if a)
+        for term in terms:
+            probe = _norm_food(term)
+            if not probe:
+                continue
+            if probe == target:
+                score = 100 + len(probe)
+            elif len(probe) >= 2 and probe in target:
+                score = len(probe)
+            else:
+                continue
+            if score > best_score:
+                best_score, best = score, [ingredient]
+            elif score == best_score and all(b["id"] != ingredient["id"] for b in best):
+                best.append(ingredient)
+
+    if not best:
+        return None
+    if len(best) > 1:
+        return {
+            "ambiguous": True,
+            "id": 0,
+            "name": "",
+            "candidates": [str(b["name"]) for b in best],
+        }
+    return {"ambiguous": False, "id": int(best[0]["id"]), "name": str(best[0]["name"])}
+
+
+# 自动归类一次最多处理多少条。家庭场景几百条撑死，上限只为防误传大库
+MAX_ASSIGN_RECORDS = 2000
+
+
+def auto_assign_ingredients(cfg: Any, payload: Any) -> dict[str, Any]:
+    """
+    按名称把「还没归类」的批次和商品档案归到食材上。
+
+    apply=false 只试算（页面先让用户看清楚要改多少条），true 才真写。
+    只处理 ingredient_id = 0 的记录：已经手动选过的绝不被覆盖——
+    自动归类的价值在「省事」，不是「替我改主意」。
+    """
+    apply = bool(payload.get("apply")) if isinstance(payload, dict) else False
+
+    with db.connect(cfg.db_path) as conn:
+        ingredients = repository.list_ingredients(conn)
+        if not ingredients:
+            raise ApiError(400, "食材表还是空的，先加几个食材再自动归类")
+        records = repository.untagged_records(conn)[:MAX_ASSIGN_RECORDS]
+
+        matched: list[dict[str, Any]] = []
+        ambiguous: list[dict[str, Any]] = []
+        for record in records:
+            guess = _guess_ingredient(str(record["name"]), ingredients)
+            if guess is None:
+                continue
+            if guess["ambiguous"]:
+                ambiguous.append(
+                    {
+                        "target": record["target"],
+                        "id": int(record["id"]),
+                        "name": str(record["name"]),
+                        "candidates": guess["candidates"],
+                    }
+                )
+                continue
+            matched.append(
+                {
+                    "target": record["target"],
+                    "id": int(record["id"]),
+                    "name": str(record["name"]),
+                    "ingredient_id": guess["id"],
+                    "ingredient": guess["name"],
+                }
+            )
+
+        if apply:
+            for hit in matched:
+                repository.set_record_ingredient(
+                    conn, str(hit["target"]), int(hit["id"]), int(hit["ingredient_id"])
+                )
+
+    # 例子只给前 8 条：页面是让用户确认「大概会做什么」，不是给他一屏清单
+    return {
+        "applied": len(matched) if apply else 0,
+        "matched": len(matched),
+        "ambiguous": len(ambiguous),
+        "scanned": len(records),
+        "dry_run": not apply,
+        "examples": matched[:8],
+        "ambiguous_examples": ambiguous[:5],
+    }
+
+
+def sync_ingredients(cfg: Any) -> int:
+    """
+    启动时种一份起步清单。幂等：靠 meta 里的标记，只种一次。
+
+    只在**新库**种（表为空才种）。用户删掉的默认食材不会在重启后复活——
+    这也是为什么用标记而不是每次补差集。
+    """
+    with db.connect(cfg.db_path) as conn:
+        if repository.get_meta(conn, INGREDIENTS_SEED_KEY) is not None:
+            return 0
+        added = 0
+        if not repository.list_ingredients(conn):
+            for name, kind, aliases in DEFAULT_INGREDIENTS:
+                if repository.find_ingredient_by_name(conn, name) is not None:
+                    continue
+                repository.insert_ingredient(
+                    conn,
+                    name,
+                    kind,
+                    aliases,
+                    "",
+                    repository.max_ingredient_sort(conn) + 1,
+                    now_str(),
+                )
+                added += 1
+        repository.set_meta(conn, INGREDIENTS_SEED_KEY, "1")
+    return added
+
+
+# ---------------------------------------------------------------------------
 # 标签：商品档案的多选描述，侧栏按它筛选商品库
 # ---------------------------------------------------------------------------
 
@@ -1349,6 +1811,7 @@ def adjust_stock(cfg: Any, sku_id: int, payload: Any) -> dict[str, Any]:
                     "barcode": "",
                     "sku_id": int(sku["id"]),
                     "category": sku["category"],
+                    "ingredient_id": int(sku.get("ingredient_id") or 0),
                     "qty": qty,
                     "unit": sku["unit"],
                     "location": sku["location"],
@@ -1357,6 +1820,9 @@ def adjust_stock(cfg: Any, sku_id: int, payload: Any) -> dict[str, Any]:
                     # 扫码入库不给生产日期：用户手里通常只看到到期日，
                     # 进度条的起点退回 created_at，比瞎填一个更诚实。
                     "produced_on": "",
+                    # 入库日期就是今天。缺这个字段 INSERT 会直接报「没给 :added_on 绑定值」，
+                    # 上一版加列时漏了这里，扫码 +1 会 500。
+                    "added_on": stamp[:10],
                     "note": sku["note"],
                     "status": "active",
                     "created_at": stamp,
@@ -1734,21 +2200,24 @@ def export_all(cfg: Any) -> dict[str, Any]:
     扫码、库存、标签全废。所以四张表一起导，并且**保留原 id**——
     items.sku_id 和 sku_tags 都靠 id 关联，重新编号等于把关系撕断。
 
-    version 6 = 再加 options（分类 / 位置候选）。5 = items 加生产日期（produced_on）；
-    4 = 有品牌；3 = 有流水；2 = 有商品和标签；1 只有 items。
+    version 7 = 再加 ingredients（食材字典）。6 = options（分类 / 位置候选）；
+    5 = items 加生产日期（produced_on）；4 = 有品牌；3 = 有流水；
+    2 = 有商品和标签；1 只有 items。
     导入按缺哪些键自动降级，旧备份照常能导。
 
     注意：**图片文件不在 JSON 里**，只带了 skus.image 这个路径。
     换机器恢复后路径还在、文件不在，界面会显示成没图——这是有意的，
     把图片 base64 塞进备份会让文件膨胀几十倍，真要迁机器就连 data/media 一起拷。
+    食材同理：字典在 JSON 里，但记录上的 ingredient_id 指向它，所以 id 必须保留。
     """
     with db.connect(cfg.db_path) as conn:
         return {
-            "version": 6,
+            "version": 7,
             "exported_at": now_str(),
             "items": repository.all_items(conn),
             "skus": repository.all_skus(conn),
             "brands": repository.all_brands(conn),
+            "ingredients": repository.all_ingredients(conn),
             "tags": repository.all_tags(conn),
             "sku_tags": repository.all_sku_tags(conn),
             "options": repository.all_options(conn),
@@ -1787,6 +2256,9 @@ def import_all(cfg: Any, payload: Any) -> dict[str, int]:
             raise ApiError(400, f"第 {index + 1} 条数据有问题：{exc.message}") from exc
         data["created_at"] = str(raw.get("created_at") or now_str())
         data["updated_at"] = str(raw.get("updated_at") or data["created_at"])
+        # 旧备份没有 added_on：拿入库时间前 10 位补，进度条不会因为导过一次就变 0%
+        if not str(data.get("added_on") or ""):
+            data["added_on"] = data["created_at"][:10]
         rows.append(data)
 
     with db.connect(cfg.db_path) as conn:
@@ -1795,6 +2267,13 @@ def import_all(cfg: Any, payload: Any) -> dict[str, int]:
         # - 旧备份只有 items → **保留**现有商品档案和标签。
         #   否则用户误导一次旧备份，辛苦填的商品和标签全没了。
         has_catalog = "skus" in payload or "tags" in payload
+        # 食材字典只有 v7 起才有。带了就整份替换；没带（v6 及更早）就保留现有字典——
+        # 旧备份里的记录本来也没有 ingredient_id，保留字典不会让它们指错。
+        ingredient_rows = (
+            _import_ingredient_rows(payload.get("ingredients"))
+            if "ingredients" in payload
+            else None
+        )
         if has_catalog:
             brand_rows = _import_brand_rows(payload.get("brands") or [])
             sku_rows = _import_sku_rows(payload.get("skus") or [])
@@ -1802,14 +2281,20 @@ def import_all(cfg: Any, payload: Any) -> dict[str, int]:
             link_rows = _import_link_rows(
                 payload.get("sku_tags") or [], sku_rows, tag_rows
             )
-            # 顺序有讲究：品牌 → 标签 → 商品 → 关联 → 批次。
+            # 顺序有讲究：食材 → 品牌 → 标签 → 商品 → 关联 → 批次。
             # 被引用的先写，引用方最后写；旧 items 在 replace_all 开头就被清掉了。
+            if ingredient_rows is not None:
+                repository.replace_ingredients(conn, ingredient_rows)
             repository.replace_brands(conn, brand_rows)
             repository.replace_tags(conn, tag_rows)
             repository.replace_skus(conn, sku_rows)
             repository.replace_sku_tags(conn, link_rows)
         else:
             brand_rows, sku_rows, tag_rows, link_rows = [], [], [], []
+            # 没有商品段的旧备份仍然可能带 items 的 ingredient_id——
+            # 字典必须先落库，否则那些 id 全指空
+            if ingredient_rows is not None:
+                repository.replace_ingredients(conn, ingredient_rows)
         count = repository.replace_all(conn, rows)
         # 流水跟库存是一体的：备份里带了就用备份的，没带（v1/v2）就清空。
         # 留着旧流水不动是最糟的选择——物品已经换成另一套了，趋势图会前后矛盾。
@@ -1832,6 +2317,7 @@ def import_all(cfg: Any, payload: Any) -> dict[str, int]:
         "imported": count,
         "skus": len(sku_rows),
         "brands": len(brand_rows),
+        "ingredients": len(ingredient_rows) if ingredient_rows is not None else 0,
         "tags": len(tag_rows),
         "links": len(link_rows),
         "logs": len(log_rows),
@@ -1927,6 +2413,54 @@ def _safe_int(value: Any) -> int:
         return max(int(value), 0)
     except (TypeError, ValueError):
         return 0
+
+
+def _import_ingredient_rows(raw_ingredients: Any) -> list[dict[str, Any]]:
+    """
+    导入食材字典。**宽松校验**：坏行跳过，不整份报错。
+
+    和 options 不同，这里必须保留备份里的 id——items 和 skus 的 ingredient_id
+    直接指过来，重新编号等于把「鸡蛋」这个关联撕断。同名 / 同 id 只留第一条。
+    """
+    if not isinstance(raw_ingredients, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+    seen_names: set[str] = set()
+    for raw in raw_ingredients:
+        if not isinstance(raw, dict):
+            continue
+        ingredient_id = _safe_int(raw.get("id"))
+        name = str(raw.get("name") or "").strip()
+        if (
+            ingredient_id <= 0
+            or ingredient_id in seen_ids
+            or not name
+            or len(name) > MAX_INGREDIENT_NAME_LEN
+            or not INGREDIENT_NAME_RE.match(name)
+            or name in seen_names
+        ):
+            continue
+        seen_ids.add(ingredient_id)
+        seen_names.add(name)
+        kind = str(raw.get("kind") or "").strip()
+        aliases = [
+            a
+            for a in str(raw.get("aliases") or "").replace("，", ",").split(",")
+            if a and a != name and len(a) <= MAX_INGREDIENT_NAME_LEN
+        ]
+        out.append(
+            {
+                "id": ingredient_id,
+                "name": name,
+                "kind": kind if kind in INGREDIENT_KINDS else "",
+                "aliases": ",".join(aliases[:MAX_INGREDIENT_ALIASES]),
+                "unit": str(raw.get("unit") or "").strip()[:8],
+                "sort": _safe_int(raw.get("sort")),
+                "created_at": str(raw.get("created_at") or now_str()),
+            }
+        )
+    return out
 
 
 def _import_brand_rows(raw_brands: Any) -> list[dict[str, Any]]:

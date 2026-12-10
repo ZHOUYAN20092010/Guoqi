@@ -24,12 +24,14 @@ COLUMNS = (
     "barcode",
     "sku_id",
     "category",
+    "ingredient_id",
     "qty",
     "unit",
     "location",
     "group_id",
     "expire_on",
     "produced_on",
+    "added_on",
     "note",
     "status",
 )
@@ -43,6 +45,7 @@ def list_items(
     today: str,
     soon_until: str,
     group_id: int | None = None,
+    ingredient_id: int | None = None,
 ) -> list[dict[str, Any]]:
     """
     按筛选条件取清单。
@@ -55,14 +58,22 @@ def list_items(
     - soon    临期（算出来的：active 且到期日在 [今天, 今天+soon_days]）
 
     group_id：None = 不限分组，0 = 只看未分组，>0 = 只看该分组。
-    左连 groups 把 group_name 一起带出来，前端卡片直接显示，不用二次查询。
-    注意：因为 join 了 groups，所有列名都要写 items. 前缀，否则 name / id 会歧义报错。
+    ingredient_id：同上，None = 不限食材，0 = 只看未归类，>0 = 只看该食材。
+
+    左连 groups / ingredients 把名字一起带出来：前端卡片直接显示、食记那边
+    也靠 ingredient 这个字段做菜谱匹配，都不用二次查询。
+    注意：join 之后所有列名都要写 items. 前缀，否则 name / id 会歧义报错。
     """
     sql = (
         "SELECT items.*, COALESCE(groups.name, '') AS group_name,"
+        " COALESCE(ingredients.name, '') AS ingredient,"
+        " COALESCE(ingredients.kind, '') AS ingredient_kind,"
+        # 别名给「食记」用：「西红柿」要能对上食材「番茄」。这里是逗号分隔的字符串
+        " COALESCE(ingredients.aliases, '') AS ingredient_aliases,"
         # 主图借商品档案的：手工散装条目没有 sku_id，子查询自然是空串，前端显示首字占位
         " COALESCE((SELECT skus.image FROM skus WHERE skus.id = items.sku_id), '') AS image"
         " FROM items LEFT JOIN groups ON groups.id = items.group_id"
+        " LEFT JOIN ingredients ON ingredients.id = items.ingredient_id"
         " WHERE 1=1"
     )
     params: list[Any] = []
@@ -87,6 +98,10 @@ def list_items(
         sql += " AND items.group_id = ?"
         params.append(group_id)
 
+    if ingredient_id is not None:
+        sql += " AND items.ingredient_id = ?"
+        params.append(ingredient_id)
+
     # 搜索：名称 / 条码 / 位置三个字段模糊匹配
     if keyword:
         sql += " AND (items.name LIKE ? OR items.barcode LIKE ? OR items.location LIKE ?)"
@@ -105,8 +120,12 @@ def get_item(conn: sqlite3.Connection, item_id: int) -> dict[str, Any] | None:
     """取单条，不存在返回 None（由 service 决定要不要报 404）。"""
     row = conn.execute(
         "SELECT items.*,"
+        " COALESCE(ingredients.name, '') AS ingredient,"
+        " COALESCE(ingredients.kind, '') AS ingredient_kind,"
+        " COALESCE(ingredients.aliases, '') AS ingredient_aliases,"
         " COALESCE((SELECT skus.image FROM skus WHERE skus.id = items.sku_id), '') AS image"
-        " FROM items WHERE items.id = ?",
+        " FROM items LEFT JOIN ingredients ON ingredients.id = items.ingredient_id"
+        " WHERE items.id = ?",
         (item_id,),
     ).fetchone()
     return dict(row) if row else None
@@ -116,10 +135,12 @@ def insert_item(conn: sqlite3.Connection, data: dict[str, Any]) -> int:
     """插入并返回新 id。data 必须已补齐所有字段。"""
     conn.execute(
         """
-        INSERT INTO items (name, barcode, sku_id, category, qty, unit, location, group_id,
-                           expire_on, produced_on, note, status, created_at, updated_at)
-        VALUES (:name, :barcode, :sku_id, :category, :qty, :unit, :location, :group_id,
-                :expire_on, :produced_on, :note, :status, :created_at, :updated_at)
+        INSERT INTO items (name, barcode, sku_id, category, ingredient_id, qty, unit, location,
+                           group_id, expire_on, produced_on, added_on, note, status,
+                           created_at, updated_at)
+        VALUES (:name, :barcode, :sku_id, :category, :ingredient_id, :qty, :unit, :location,
+                :group_id, :expire_on, :produced_on, :added_on, :note, :status,
+                :created_at, :updated_at)
         """,
         data,
     )
@@ -211,10 +232,12 @@ def replace_all(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> int:
     for row in rows:
         conn.execute(
             """
-            INSERT INTO items (name, barcode, sku_id, category, qty, unit, location, group_id,
-                               expire_on, produced_on, note, status, created_at, updated_at)
-            VALUES (:name, :barcode, :sku_id, :category, :qty, :unit, :location, :group_id,
-                    :expire_on, :produced_on, :note, :status, :created_at, :updated_at)
+            INSERT INTO items (name, barcode, sku_id, category, ingredient_id, qty, unit, location,
+                               group_id, expire_on, produced_on, added_on, note, status,
+                               created_at, updated_at)
+            VALUES (:name, :barcode, :sku_id, :category, :ingredient_id, :qty, :unit, :location,
+                    :group_id, :expire_on, :produced_on, :added_on, :note, :status,
+                    :created_at, :updated_at)
             """,
             row,
         )
@@ -314,6 +337,7 @@ SKU_COLUMNS = (
     "code",
     "name",
     "category",
+    "ingredient_id",
     "unit",
     "location",
     "group_id",
@@ -337,12 +361,16 @@ _SKU_SELECT = (
     "   WHERE items.sku_id = skus.id AND items.status = 'active'"
     "   AND items.expire_on != ''), '') AS next_expire_on,"
     # 进度条的起点：跟 next_expire_on 同一批次（最早到期的那批）的生产日期。
-    # 没填生产日期就退回入库日（created_at 的前 10 位），这样老数据也能画进度。
-    " COALESCE((SELECT COALESCE(NULLIF(items.produced_on, ''), substr(items.created_at, 1, 10))"
+    # 没填生产日期就用添加日期，再没有才退回入库日，这样老数据也能画进度。
+    " COALESCE((SELECT COALESCE(NULLIF(items.produced_on, ''), NULLIF(items.added_on, ''),"
+    "   substr(items.created_at, 1, 10))"
     "   FROM items WHERE items.sku_id = skus.id AND items.status = 'active'"
     "   AND items.expire_on != ''"
     "   ORDER BY items.expire_on ASC, items.id ASC LIMIT 1), '') AS next_start_on,"
-    " COALESCE((SELECT name FROM brands WHERE brands.id = skus.brand_id), '') AS brand"
+    " COALESCE((SELECT name FROM brands WHERE brands.id = skus.brand_id), '') AS brand,"
+    # 食材名：改名后商品卡片和食记都自动跟着变，不用回写
+    " COALESCE((SELECT name FROM ingredients WHERE ingredients.id = skus.ingredient_id), '')"
+    "   AS ingredient"
     " FROM skus"
 )
 
@@ -411,9 +439,9 @@ def any_sku_code(conn: sqlite3.Connection, code: str) -> bool:
 def insert_sku(conn: sqlite3.Connection, data: dict[str, Any]) -> int:
     conn.execute(
         """
-        INSERT INTO skus (code, name, category, unit, location, group_id,
+        INSERT INTO skus (code, name, category, ingredient_id, unit, location, group_id,
                           shelf_life_days, note, brand_id, image, created_at, updated_at)
-        VALUES (:code, :name, :category, :unit, :location, :group_id,
+        VALUES (:code, :name, :category, :ingredient_id, :unit, :location, :group_id,
                 :shelf_life_days, :note, :brand_id, :image, :created_at, :updated_at)
         """,
         data,
@@ -485,12 +513,174 @@ def detach_sku_items(conn: sqlite3.Connection, sku_id: int) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 标签：商品档案的多选描述
+# 食材字典：商品档案和批次共用的一层归类，食记按它判断能不能做菜
 # ---------------------------------------------------------------------------
 #
-# 和分组是两套东西，别混：
-# - groups 是归属，一件东西只能在一个组，计数看在库数量；
-# - tags 是描述，一个商品可挂多个，计数看档案数量（不看库存）。
+# 和 brands 的相似处：记录上存 id，改名不用回写，展示时 join 出来。
+# 和 brands 的区别：食材同时挂在**批次**（items）上——真正决定「冰箱里有没有这颗蛋」
+# 的是批次，不是商品档案。商品档案上的食材只在入库时带过去。
+#
+# count 分开给两个数：item_count（在库批次）给侧栏筛选和「冰箱里有多少」，
+# sku_count（商品档案）给管理页显示「这个食材被多少个商品用到」。
+
+
+_INGREDIENT_SELECT = (
+    "SELECT ingredients.id, ingredients.name, ingredients.kind, ingredients.aliases,"
+    " ingredients.unit, ingredients.sort, ingredients.created_at,"
+    " (SELECT COUNT(*) FROM items"
+    "   WHERE items.ingredient_id = ingredients.id AND items.status = 'active') AS item_count,"
+    " (SELECT COUNT(*) FROM skus WHERE skus.ingredient_id = ingredients.id) AS sku_count"
+    " FROM ingredients"
+)
+
+
+def list_ingredients(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """
+    全部食材 + 在库批次 / 商品档案的引用数。
+
+    排序按大类再按 sort，但大类**不在这里排**：SQLite 按 UTF-8 字节排中文，
+    顺序会变成「主食、蔬菜、水果…」这种看不懂的样子。真正的展示顺序由
+    service.list_ingredients 按 INGREDIENT_KINDS 的固定顺序重排。
+    """
+    rows = conn.execute(
+        _INGREDIENT_SELECT + " ORDER BY ingredients.sort ASC, ingredients.id ASC"
+    )
+    return [dict(row) for row in rows]
+
+
+def get_ingredient(conn: sqlite3.Connection, ingredient_id: int) -> dict[str, Any] | None:
+    row = conn.execute(
+        _INGREDIENT_SELECT + " WHERE ingredients.id = ?", (ingredient_id,)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def find_ingredient_by_name(
+    conn: sqlite3.Connection, name: str, exclude_id: int = 0
+) -> dict[str, Any] | None:
+    """重名检查。exclude_id 是「改名时排除自己」。COLLATE NOCASE 管英文大小写。"""
+    row = conn.execute(
+        "SELECT id, name FROM ingredients WHERE name = ? COLLATE NOCASE AND id != ?",
+        (name, exclude_id),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def max_ingredient_sort(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT COALESCE(MAX(sort), 0) FROM ingredients").fetchone()
+    return int(row[0])
+
+
+def insert_ingredient(
+    conn: sqlite3.Connection,
+    name: str,
+    kind: str,
+    aliases: str,
+    unit: str,
+    sort: int,
+    created_at: str,
+) -> int:
+    conn.execute(
+        "INSERT INTO ingredients (name, kind, aliases, unit, sort, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (name, kind, aliases, unit, sort, created_at),
+    )
+    return int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+
+
+def update_ingredient(
+    conn: sqlite3.Connection,
+    ingredient_id: int,
+    name: str,
+    kind: str,
+    aliases: str,
+    unit: str,
+) -> None:
+    """改名 / 换大类 / 改别名。记录上存的是 id，不需要回写。"""
+    conn.execute(
+        "UPDATE ingredients SET name = ?, kind = ?, aliases = ?, unit = ? WHERE id = ?",
+        (name, kind, aliases, unit, ingredient_id),
+    )
+
+
+def count_ingredient_usage(conn: sqlite3.Connection, ingredient_id: int) -> int:
+    """被多少条记录引用（批次 + 商品档案，含已吃掉/扔掉的批次）。删除前拦一下。"""
+    row = conn.execute(
+        "SELECT (SELECT COUNT(*) FROM items WHERE ingredient_id = ?)"
+        "     + (SELECT COUNT(*) FROM skus  WHERE ingredient_id = ?)",
+        (ingredient_id, ingredient_id),
+    ).fetchone()
+    return int(row[0])
+
+
+def delete_ingredient(conn: sqlite3.Connection, ingredient_id: int) -> None:
+    """
+    删食材。调用方（service）已经拦过「还有记录在用」，
+    这里仍然先把引用归零再删，避免以后有人绕过 service 直接调时留下悬空 id。
+    """
+    conn.execute("UPDATE items SET ingredient_id = 0 WHERE ingredient_id = ?", (ingredient_id,))
+    conn.execute("UPDATE skus SET ingredient_id = 0 WHERE ingredient_id = ?", (ingredient_id,))
+    conn.execute("DELETE FROM ingredients WHERE id = ?", (ingredient_id,))
+
+
+def count_untagged_active(conn: sqlite3.Connection) -> int:
+    """在库但没归类的条数。侧栏「未归类」那个数字，用来提醒去补。"""
+    return int(
+        conn.execute(
+            "SELECT COUNT(*) FROM items WHERE status = 'active' AND ingredient_id = 0"
+        ).fetchone()[0]
+    )
+
+
+def untagged_records(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """还没归到食材的记录（批次 + 商品档案），「按名称自动归类」用。"""
+    rows = conn.execute(
+        "SELECT 'item' AS target, id, name FROM items WHERE ingredient_id = 0"
+        " UNION ALL"
+        " SELECT 'sku' AS target, id, name FROM skus WHERE ingredient_id = 0"
+        " ORDER BY target ASC, id ASC"
+    )
+    return [dict(row) for row in rows]
+
+
+def set_record_ingredient(
+    conn: sqlite3.Connection, target: str, record_id: int, ingredient_id: int
+) -> None:
+    """给一条批次或商品档案挂食材。target 只认 item / sku，白名单挡住拼接注入。"""
+    if target == "item":
+        conn.execute("UPDATE items SET ingredient_id = ? WHERE id = ?", (ingredient_id, record_id))
+    elif target == "sku":
+        conn.execute("UPDATE skus SET ingredient_id = ? WHERE id = ?", (ingredient_id, record_id))
+    else:
+        raise ValueError(f"未知的记录类型: {target}")
+
+
+def all_ingredients(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """导出：保留 id，items / skus 的 ingredient_id 靠它关联。"""
+    rows = conn.execute(
+        "SELECT id, name, kind, aliases, unit, sort, created_at FROM ingredients ORDER BY id ASC"
+    )
+    return [dict(row) for row in rows]
+
+
+def replace_ingredients(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> int:
+    """先清后写，保留原 id——批次和商品档案直接指过来。"""
+    conn.execute("DELETE FROM ingredients")
+    for row in rows:
+        conn.execute(
+            "INSERT INTO ingredients (id, name, kind, aliases, unit, sort, created_at)"
+            " VALUES (:id, :name, :kind, :aliases, :unit, :sort, :created_at)",
+            {
+                "id": int(row.get("id") or 0),
+                "name": str(row.get("name") or ""),
+                "kind": str(row.get("kind") or ""),
+                "aliases": str(row.get("aliases") or ""),
+                "unit": str(row.get("unit") or ""),
+                "sort": int(row.get("sort") or 0),
+                "created_at": str(row.get("created_at") or ""),
+            },
+        )
+    return len(rows)
 
 
 # ---------------------------------------------------------------------------
@@ -614,6 +804,15 @@ def replace_brands(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> int:
             },
         )
     return len(rows)
+
+
+# ---------------------------------------------------------------------------
+# 标签：商品档案的多选描述
+# ---------------------------------------------------------------------------
+#
+# 和分组是两套东西，别混：
+# - groups 是归属，一件东西只能在一个组，计数看在库数量；
+# - tags 是描述，一个商品可挂多个，计数看档案数量（不看库存）。
 
 
 def list_tags(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -774,15 +973,16 @@ def replace_skus(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> int:
     for row in rows:
         conn.execute(
             """
-            INSERT INTO skus (id, code, name, category, unit, location, group_id,
+            INSERT INTO skus (id, code, name, category, ingredient_id, unit, location, group_id,
                               shelf_life_days, note, brand_id, image, created_at, updated_at)
-            VALUES (:id, :code, :name, :category, :unit, :location, :group_id,
+            VALUES (:id, :code, :name, :category, :ingredient_id, :unit, :location, :group_id,
                     :shelf_life_days, :note, :brand_id, :image, :created_at, :updated_at)
             """,
             {
-                # 旧备份没有 brand_id / image，用默认值兜住，不要让 KeyError 炸掉导入
+                # 旧备份没有 brand_id / image / ingredient_id，用默认值兜住，别让 KeyError 炸掉导入
                 "brand_id": 0,
                 "image": "",
+                "ingredient_id": 0,
                 **row,
             },
         )
@@ -1187,8 +1387,17 @@ _TRASH_INSERT_COLS = ("id",) + COLUMNS + ("created_at", "updated_at")
 
 
 def insert_item_with_id(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
-    """插回原 id。正常新建走 insert_item，这个只给撤销用。"""
-    payload = {col: data[col] for col in _TRASH_INSERT_COLS}
+    """插回原 id。正常新建走 insert_item，这个只给撤销用。
+
+    用 get(col, 默认值) 取值：升级前存进回收站的整行 JSON 没有 added_on /
+    ingredient_id，直接 data[col] 会 KeyError，用户点撤销就 500。
+    数字列必须补 0 而不是 ""——空串会以 TEXT 存进 INTEGER 列，
+    之后按 ingredient_id 关联食材就永远匹配不上。
+    """
+    numeric = {"sku_id", "group_id", "ingredient_id", "qty"}
+    payload = {
+        col: data.get(col, 0 if col in numeric else "") for col in _TRASH_INSERT_COLS
+    }
     cols = ", ".join(_TRASH_INSERT_COLS)
     vals = ", ".join(f":{col}" for col in _TRASH_INSERT_COLS)
     conn.execute(f"INSERT INTO items ({cols}) VALUES ({vals})", payload)

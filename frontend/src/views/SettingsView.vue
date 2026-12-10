@@ -118,13 +118,14 @@ async function confirmImport() {
     message.value = result.backup
       ? `${summary}导入前的数据已备份为 ${result.backup}。`
       : summary
-    // 导入是整表替换：分组、标签、品牌、分类候选全都换了一批。
+    // 导入是整表替换：分组、标签、品牌、食材、分类候选全都换了一批。
     // 不重拉的话，侧栏还挂着旧分组名和旧计数，点进去是一个空列表，
     // 甚至选中的分组 id 已经不存在了。这里统一对齐一次。
     void store.fetchGroups()
     void store.fetchTags()
     void store.fetchBrands()
     void store.fetchOptions()
+    void store.fetchIngredients()
     // 商品列表自己缓存了一份，靠版本号通知它重载
     store.touchSkus()
   } catch (e) {
@@ -180,6 +181,16 @@ async function confirmImport() {
             <span class="list-label">分类与位置</span>
             <span class="chev" aria-hidden="true" />
           </RouterLink>
+
+          <RouterLink class="list-link" to="/ingredients">
+            <span class="list-icon icon-orange">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3c3 3.5 6 6.6 6 10a6 6 0 1 1-12 0c0-3.4 3-6.5 6-10Z" />
+              </svg>
+            </span>
+            <span class="list-label">食材管理</span>
+            <span class="chev" aria-hidden="true" />
+          </RouterLink>
         </div>
         <p class="settings-note">
           每个商品档案带一个专属商品码，扫码就能入库 +1、出库 −1。商品资料自己填，不依赖外部条码库。
@@ -189,6 +200,10 @@ async function confirmImport() {
         </p>
         <p class="settings-note">
           分类和位置是录入时的下拉候选。库里已有的值会自动收进来，不用手动补。
+        </p>
+        <p class="settings-note">
+          食材是「鸡蛋、白菜」这种能对上菜谱配料的词，只能在食材管理里加；商品和批次挂上它，
+          「食记」就能算出哪些菜现在能做。
         </p>
       </div>
 

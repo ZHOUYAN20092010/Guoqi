@@ -21,6 +21,8 @@ import type {
   Group,
   GroupKey,
   GroupsPayload,
+  Ingredient,
+  IngredientsPayload,
   Item,
   OptionItem,
   OptionsPayload,
@@ -43,10 +45,23 @@ export const useItemsStore = defineStore('items', () => {
   let tagsInflight: Promise<void> | null = null
   let brandsInflight: Promise<void> | null = null
   let optionsInflight: Promise<void> | null = null
+  let ingredientsInflight: Promise<void> | null = null
 
   const groups = ref<Group[]>([])
   const ungrouped = ref(0)
   const activeGroup = ref<GroupKey>(null)
+
+  /**
+   * 食材筛选（侧栏第四段）。
+   *
+   * 和 activeGroup 一样只作用于清单，但它俩是**两个维度**，可以叠加：
+   * 「冰箱里的鸡蛋」= 分组「冰箱」+ 食材「鸡蛋」。所以切分组时不清食材，
+   * 切食材时也不清分组——页头会把当前条件都写出来。
+   * null = 不限，'none' = 只看未归类，数字 = 该食材。
+   */
+  const ingredients = ref<Ingredient[]>([])
+  const ingredientKinds = ref<string[]>([])
+  const activeIngredient = ref<GroupKey>(null)
 
   /**
    * 商品标签（侧栏第二段）。
@@ -95,6 +110,12 @@ export const useItemsStore = defineStore('items', () => {
     return String(activeGroup.value)
   }
 
+  function ingredientParam(): string {
+    if (activeIngredient.value === null) return 'all'
+    if (activeIngredient.value === 'none') return 'none'
+    return String(activeIngredient.value)
+  }
+
   async function fetchItems() {
     // 竞态保护：搜索防抖 300ms、切筛选也只有一个方向，
     // 但慢网络下「牛」的响应可能比「牛奶」晚到，后到的旧结果会把新列表盖掉。
@@ -107,6 +128,7 @@ export const useItemsStore = defineStore('items', () => {
         filter: filter.value,
         sort: 'expire',
         group: groupParam(),
+        ingredient: ingredientParam(),
       })
       if (keyword.value.trim()) params.set('q', keyword.value.trim())
       const data = await api.get<Item[]>(`/api/items?${params.toString()}`)
@@ -259,6 +281,62 @@ export const useItemsStore = defineStore('items', () => {
     return optionsInflight
   }
   /**
+   * 食材表（侧栏第四段 + 录入页下拉 + 管理页共用一份）。
+   *
+   * 失败静默：食材拉不到时下拉会退化成「未归类」，录入本身还能用；
+   * 管理页自己会再拉一次并把错误显示出来。
+   */
+  function fetchIngredients(): Promise<void> {
+    if (ingredientsInflight) return ingredientsInflight
+    const task = (async () => {
+      try {
+        const data = await api.get<IngredientsPayload>('/api/ingredients')
+        ingredients.value = data.ingredients
+        ingredientKinds.value = data.kinds
+        untaggedCount.value = data.untagged
+        // 当前选中的食材被删了 → 退回「全部」，否则列表空着且没有解释
+        if (
+          typeof activeIngredient.value === 'number' &&
+          !data.ingredients.some((item) => item.id === activeIngredient.value)
+        ) {
+          activeIngredient.value = null
+        }
+      } catch {
+        /* 静默：食材是辅助维度，拉不到不该让清单页报错 */
+      }
+    })()
+    ingredientsInflight = task.finally(() => {
+      ingredientsInflight = null
+    })
+    return ingredientsInflight
+  }
+
+  /** 切食材筛选：和切分组一样立刻重拉列表 */
+  async function setIngredient(next: GroupKey, sync = true) {
+    const changed = activeIngredient.value !== next
+    activeIngredient.value = next
+    if (!sync || !changed) return
+    await fetchItems()
+  }
+
+  /** 当前食材名，页头标题用；「未归类」也返回文字 */
+  const activeIngredientName = computed(() => {
+    if (activeIngredient.value === null) return ''
+    if (activeIngredient.value === 'none') return '未归类'
+    return (
+      ingredients.value.find((item) => item.id === activeIngredient.value)?.name ?? ''
+    )
+  })
+
+  /** 侧栏只列「现在真有东西」的食材，几十个空食材堆在侧栏没人看 */
+  const stockedIngredients = computed(() =>
+    ingredients.value.filter((item) => item.item_count > 0),
+  )
+
+  /** 未归类的在库条数：老数据没挂食材时给个数字，点进去就能补 */
+  const untaggedCount = ref(0)
+
+  /**
    * 切分组：列表和计数一起刷新。
    *
    * sync=false 表示「只记状态，先别发请求」——用于在扫码/统计页点分组时：
@@ -310,15 +388,23 @@ export const useItemsStore = defineStore('items', () => {
     skuRevision,
     categories,
     locations,
+    ingredients,
+    ingredientKinds,
+    activeIngredient,
+    activeIngredientName,
+    stockedIngredients,
+    untaggedCount,
     fetchItems,
     fetchGroups,
     fetchTags,
     fetchBrands,
     fetchOptions,
+    fetchIngredients,
     setFilter,
     setGroup,
     setTag,
     setBrand,
+    setIngredient,
     touchSkus,
   }
 })

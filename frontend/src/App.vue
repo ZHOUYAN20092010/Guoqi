@@ -23,7 +23,7 @@ const sideOpen = ref(false)
 /**
  * 手机顶栏那个抽屉按钮上显示什么。
  *
- * 侧栏现在有三段：分组管清单、标签和品牌管商品库。按钮文案必须跟着当前页面走，
+ * 侧栏现在有四段：分组和食材管清单，标签和品牌管商品库。按钮文案必须跟着当前页面走，
  * 否则在商品库页点开侧栏，标题写着「早餐」却看不出那是标签还是分组。
  * 品牌优先：标签和品牌互斥，同时有值时一定是品牌刚被点过。
  */
@@ -31,8 +31,12 @@ const toggleLabel = computed(() => {
   if (route.path === '/skus') {
     return store.activeBrandName || store.activeTagName || '全部商品'
   }
-  if (route.path === '/') return store.activeGroupName || '全部分组'
-  return '分组、标签与品牌'
+  if (route.path === '/') {
+    // 食材筛选会盖住分组标题（页头也是这么显示的），两边口径保持一致
+    if (store.activeIngredientName) return `食材 · ${store.activeIngredientName}`
+    return store.activeGroupName || '全部分组'
+  }
+  return '分组、标签、品牌与食材'
 })
 
 // 换页面时收起抽屉，避免返回列表时它还开着
@@ -43,12 +47,13 @@ watch(
   },
 )
 
-// 分组 / 标签 / 品牌 / 分类位置都是全局数据（侧栏 + 表单下拉都读它），在外壳里拉一次
+// 分组 / 标签 / 品牌 / 食材 / 分类位置都是全局数据（侧栏 + 表单下拉都读它），在外壳里拉一次
 onMounted(() => {
   void store.fetchGroups()
   void store.fetchTags()
   void store.fetchBrands()
   void store.fetchOptions()
+  void store.fetchIngredients()
 })
 </script>
 

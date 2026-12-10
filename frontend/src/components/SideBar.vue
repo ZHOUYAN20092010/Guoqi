@@ -1,10 +1,15 @@
 <!--
-  左侧栏：上段「分组」、中段「标签」、下段「品牌」。
+  左侧栏：上段「分组」、中段「标签」、下段「品牌」、末段「食材」。
 
-  三段作用于不同维度，别混：
+  四段作用于不同维度，别混：
   - 分组 → 首页清单（items），一件东西只属于一个组，计数看在库数量；
   - 标签 → 商品库（skus），一个商品可挂多个标签，计数看档案数量；
-  - 品牌 → 商品库（skus），一个商品只属于一个品牌。
+  - 品牌 → 商品库（skus），一个商品只属于一个品牌；
+  - 食材 → 首页清单（items），商品和批次都可挂，计数看在库批次。
+    食材和分组是**可叠加**的两个维度（冰箱 + 鸡蛋），切一个不清另一个。
+
+  食材段只列「现在真有东西」的食材 + 「未归类」那一行：
+  食材表可能有几十项，空的全列出来只会把侧栏撑长。
 
   品牌段是**平铺**的（按名称排），不再按品牌分类切小标题：
   侧栏要的是「快速点到某个品牌」，分类那层结构属于品牌管理页（/brands），
@@ -41,8 +46,20 @@ const emit = defineEmits<{ close: [] }>()
 const route = useRoute()
 const router = useRouter()
 const store = useItemsStore()
-const { groups, ungrouped, activeGroup, activeTotal, tags, skuTotal, activeTag, brands, activeBrand } =
-  storeToRefs(store)
+const {
+  groups,
+  ungrouped,
+  activeGroup,
+  activeTotal,
+  tags,
+  skuTotal,
+  activeTag,
+  brands,
+  activeBrand,
+  stockedIngredients,
+  untaggedCount,
+  activeIngredient,
+} = storeToRefs(store)
 
 // 分组那段的状态
 const newGroupName = ref('')
@@ -112,6 +129,20 @@ function pickBrand(id: number | null) {
   const query = id === null ? {} : { brand: String(id) }
   if (route.path === '/skus') void router.replace({ path: '/skus', query })
   else void router.push({ path: '/skus', query })
+  emit('close')
+}
+
+/**
+ * 选一个食材。和分组一样只作用于清单，区别是两者可以叠加：
+ * 「冰箱 + 鸡蛋」= 分组冰箱、食材鸡蛋。所以这里不碰 activeGroup。
+ */
+async function pickIngredient(key: GroupKey) {
+  if (route.path !== '/') {
+    await store.setIngredient(key, false)
+    void router.push('/')
+  } else {
+    await store.setIngredient(key)
+  }
   emit('close')
 }
 
@@ -529,6 +560,54 @@ async function confirmDeleteTag() {
         </p>
       </nav>
 
+      <!-- ---------- 第四段：食材（作用于清单，和分组是两个维度，可叠加） ---------- -->
+      <div class="side-section-row">
+        <p class="side-section">食材</p>
+        <RouterLink class="side-section-link" to="/ingredients">管理</RouterLink>
+      </div>
+
+      <nav class="side-nav">
+        <button
+          class="side-item"
+          type="button"
+          :class="{
+            'is-active':
+              activeIngredient === null && activeGroup === null && route.path === '/',
+          }"
+          @click="pickIngredient(null)"
+        >
+          <span class="side-name">全部食材</span>
+          <span class="side-count">{{ activeTotal }}</span>
+        </button>
+
+        <button
+          v-for="ing in stockedIngredients"
+          :key="ing.id"
+          class="side-item"
+          type="button"
+          :class="{ 'is-active': activeIngredient === ing.id && route.path === '/' }"
+          @click="pickIngredient(ing.id)"
+        >
+          <span class="side-name">{{ ing.name }}</span>
+          <span class="side-count">{{ ing.item_count }}</span>
+        </button>
+
+        <button
+          v-if="untaggedCount"
+          class="side-item"
+          type="button"
+          :class="{ 'is-active': activeIngredient === 'none' && route.path === '/' }"
+          @click="pickIngredient('none')"
+        >
+          <span class="side-name side-name-muted">未归类</span>
+          <span class="side-count">{{ untaggedCount }}</span>
+        </button>
+
+        <p v-if="!stockedIngredients.length && !untaggedCount" class="side-empty">
+          还没有在库食材。食材是给商品挂的归类，去「管理」里加。
+        </p>
+      </nav>
+
       <p v-if="error" class="side-error">{{ error }}</p>
     </div>
 
@@ -607,7 +686,7 @@ async function confirmDeleteTag() {
           <span class="side-name">设置</span>
         </RouterLink>
       </nav>
-      <p class="side-tip">分组管清单；标签、品牌管商品库</p>
+      <p class="side-tip">分组、食材管清单；标签、品牌管商品库</p>
     </div>
 
     <!-- 删除分组确认：不用 window.confirm，预览面板/iframe 里可能被拦 -->

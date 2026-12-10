@@ -3491,6 +3491,23 @@ a {
   color: var(--accent);
 }
 
+/* 卡片上的食材 chip：和标签同尺寸但换个色，一眼能分清「这是食材不是标签」。
+   绿色系和过期/临期的红黄不冲突；文字色用 --green-text，明暗两套主题都够对比 */
+.tag-chip-ing {
+  background: rgba(52, 199, 89, 0.14);
+  color: var(--green-text);
+}
+
+/* 商品库卡片上的食材：只展示不可点，所以不用 chip 的 padding 和手型 */
+.ing-chip {
+  padding: 0 6px;
+  border-radius: 6px;
+  background: rgba(52, 199, 89, 0.14);
+  color: var(--green-text);
+  font-size: 0.6875rem;
+  line-height: 1.6;
+}
+
 /* 已选标签的移除按钮：视觉 14px，热区靠 padding 撑到 24px。
    不能再大了，否则 chip 本身会变成圆角方块 */
 .tag-x {
@@ -4010,5 +4027,131 @@ button.head-link {
   .label-meta {
     font-size: 6.5pt;
     color: #666;
+  }
+}
+
+/* ============================================================
+   食材（/ingredients）与录入页的食材选择
+
+   食材行复用品牌行的骨架（.brand-item / .brand-head），
+   这里只补三样：别名的弱标签、新建条多出来的别名输入、自动归类卡片。
+   ============================================================ */
+
+/* 新建条比品牌多一个「别名」，窄屏允许换行，别把添加按钮挤出去 */
+.ing-create {
+  flex-wrap: wrap;
+}
+
+.ing-create-name {
+  flex: 1 1 150px;
+}
+
+.ing-create-alias {
+  flex: 1 1 130px;
+  font-size: 0.875rem;
+}
+
+/* 别名：跟在主名后面的灰色小标签，超出就省略，别把「N 件在库」挤没了 */
+.ing-alias {
+  flex: 0 1 auto;
+  max-width: 38%;
+  margin-left: -2px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--text-3);
+  font-size: 0.6875rem;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 自动归类：一行说明 + 一个按钮，手机上上下排 */
+.ing-assign {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.ing-assign-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ing-assign-title {
+  margin: 0 0 2px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.ing-assign-desc {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.ing-assign-btn {
+  flex: 0 0 auto;
+}
+
+/* 试算结果的对照表：左边原名、右边食材，长了就滚 */
+.ing-assign-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.ing-assign-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 0.8125rem;
+}
+
+.ing-assign-from {
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.ing-assign-arrow {
+  color: var(--text-3);
+}
+
+.ing-assign-to {
+  font-weight: 600;
+}
+
+@media (max-width: 520px) {
+  /* 名称独占一行，别名和大类第二行——手机上三个框横排会挤成一条缝 */
+  .ing-create-name {
+    flex: 1 1 100%;
+  }
+
+  .ing-create-alias {
+    flex: 1 1 120px;
+  }
+
+  .ing-assign {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .ing-assign-btn {
+    align-self: flex-start;
+  }
+
+  .ing-alias {
+    max-width: 30%;
   }
 }

@@ -93,22 +93,23 @@ backend/.venv/Scripts/python.exe scripts/seed_demo.py --reset   # 先撤再灌
 |---|---|---|
 | `main.ts` | 挂 Pinia + Router | 全局注册组件库/指令 |
 | `App.vue` | 外壳：侧栏 + 路由出口 + 底部导航 + 抽屉开合状态 | 加全局顶栏、弹层、登录遮罩 |
-| `router/index.ts` | 路由表：五条一级路由（清单/扫码/商品库/品牌/统计/设置）+ 两条物品表单路由 + 两条商品表单路由 + 打印页（`meta.hideTab` 隐藏导航） | 加页面 |
+| `router/index.ts` | 路由表：一级路由 清单 / 扫码 / 商品库 / 品牌 / 分类与位置 / 食材 / 打印 / 统计 / 设置，另有两条物品表单路由和两条商品表单路由（表单页 `meta.hideTab` 隐藏导航） | 加页面 |
 | `views/HomeView.vue` | 清单页：筛选 tab、搜索、列表；卡片带出关联商品的**主图**和**到期进度条**，标签可点跳商品库；右下角 `+` 进录入 | 改列表展示、加卡片操作 |
-| `views/ItemEditView.vue` | **录入 / 编辑页**（同一组件，靠路径有无 `id` 区分）；到期支持「只填到期日 / 生产日→到期日」两种填法，含进度预览、扫码回填、分组选择、删除 | 改表单字段、改校验、改保存逻辑 |
+| `views/ItemEditView.vue` | **录入 / 编辑页**（同一组件，靠路径有无 `id` 区分）；到期支持「只填到期日 / 生产日→到期日」两种填法，只填到期日时可改**添加日期**当进度起点，含进度预览、扫码回填、分组选择、删除 | 改表单字段、改校验、改保存逻辑 |
 | `views/ScanView.vue` | 扫码页：扫**自建商品码** → 查商品 → 入库 +1 / 出库 −1；无摄像头时有手动输入兜底 | 改扫码后的操作 |
 | `views/SkuListView.vue` | 商品库列表：主图、商品码、在库数量、到期提示、标签 chips、到期进度条，可搜索，URL 的 `?tag=` / `?brand=` 是筛选真源；「选择」进入多选，可批量加/移除标签 | 改商品列表展示、改批量操作 |
 | `views/SkuEditView.vue` | **商品档案**（新建/编辑同一组件）：资料表单、主图上传、品牌选择、标签编辑、二维码、库存加减、批次列表、删除 | 改商品字段、改库存交互 |
 | `views/BrandsView.vue` | **品牌管理页**：按品牌分类分组，就地改名 / 换分类 / 删除 / 看该品牌商品；顶部一行新建 | 改品牌整理方式 |
 | `views/OptionsView.vue` | **分类与位置管理页**：两段列表，新建 / 改名 / 删除候选；显示每项被多少条记录引用，有引用就不能删 | 改下拉候选的来源 |
+| `views/IngredientsView.vue` | **食材管理页**：顶部一行新建（名称 / 别名 / 大类），按大类分组的列表，就地改名/改大类/改别名，删除（被引用时 409），以及「还有 N 件在库没挂食材 → 试算一下」的自动归类弹层 | 改食材词表、名称规则、自动归类 |
 | `views/PrintView.vue` | **标签打印页**：勾选商品 → A4 网格排二维码，`window.print()` 走原生打印 | 改贴纸排版、改每页行列 |
 | `views/StatsView.vue` | 统计页：KPI 图标卡、出库趋势、出库分布（分组/品类环形图）、排行、库存构成 | 加图表 |
-| `views/SettingsView.vue` | 导入导出（含商品档案、品牌与标签）、商品库 / 品牌管理入口 | 加设置项 |
-| `components/SideBar.vue` | **左侧栏，三段 + 一组固定入口**：分组（管清单）、标签与品牌（管商品库，品牌按名称平铺，段标题右侧「管理」进 `/brands`），都能就地改名/删除；底部六格 新建分组/新建标签/商品库/扫码/统计/设置 同级排列。列表区独立滚动，入口始终可见 | 加侧栏入口、改分组或标签交互 |
-| `components/ExpireBar.vue` | **到期进度条**：清单、商品库、录入页预览共用。起点取生产日期，没有就退回入库日；颜色按剩余天数分绿/橙/红 | 改进度口径、改颜色档位 |
+| `views/SettingsView.vue` | 导入导出（含商品档案、品牌、标签与食材字典）、商品库 / 品牌管理 / 食材管理入口 | 加设置项 |
+| `components/SideBar.vue` | **左侧栏，四段 + 一组固定入口**：分组（管清单）、标签与品牌（管商品库，品牌按名称平铺，段标题右侧「管理」进 `/brands`）、食材（也管清单，和分组可叠加，只列「现在真有东西」的食材 + 未归类，标题右侧「管理」进 `/ingredients`），都能就地改名/删除；底部六格 新建分组/新建标签/商品库/扫码/统计/设置 同级排列。列表区独立滚动，入口始终可见 | 加侧栏入口、改分组或标签交互 |
+| `components/ExpireBar.vue` | **到期进度条**：清单、商品库、录入页预览共用。起点依次取生产日期 → 添加日期 → 入库日；颜色按剩余天数分绿/橙/红 | 改进度口径、改颜色档位 |
 | `components/OptionPicker.vue` | **分类 / 位置选择器**：下拉 + 「＋」弹层新建，两个表单页共用。记录上的值不在候选里时补一条「（旧值）」 | 改分类位置的录入方式 |
 | `components/TabBar.vue` | 底部导航，`tabs` 数组（宽屏自动隐藏） | 加/减底部入口 |
-| `stores/items.ts` | 清单状态（筛选、列表、加载态）+ 分组 + 标签 + 品牌（`brands` / `activeBrand` / `brandsError` / `skuRevision`）+ 分类位置候选（`categories` / `locations`） | 加前端状态 |
+| `stores/items.ts` | 清单状态（筛选、列表、加载态）+ 分组 + 标签 + 品牌（`brands` / `activeBrand` / `brandsError` / `skuRevision`）+ 食材（`ingredients` / `activeIngredient` / `untaggedCount`，和分组可叠加）+ 分类位置候选（`categories` / `locations`） | 加前端状态 |
 | `data/options.ts` | 单位候选、品牌分类、快速日期、`dateStr()` / `daysLeft()` / `expireProgress()`；物品页和商品页共用。**分类和位置不在这里**，走 `/api/options` | 加一个常用单位或日期快捷项 |
 | `api/client.ts` | 类型化 fetch：4xx 不重试、5xx 重试 3 次、统一 `ApiError` | 加认证头、改重试策略 |
 | `types/index.ts` | 前后端共享的数据结构（手写） | 改字段时必须同步 |
@@ -182,20 +183,43 @@ routes.create_item()
 
 ---
 
-## 分组、标签、品牌：三个维度，别混着用
+## 分组、标签、品牌、食材：四个维度，别混着用
 
-侧栏分三段，看着像重复，其实管的是三样东西：
+侧栏分四段，看着像重复，其实管的是四样东西：
 
-| | 分组 `groups` | 标签 `tags` | 品牌 `brands` |
-|---|---|---|---|
-| 挂在谁身上 | 物品批次 `items` | 商品档案 `skus` | 商品档案 `skus` |
-| 关系 | 归属，**一个只能一个组**（`group_id` 单值） | 描述，**一个可挂多个**（`sku_tags` 多对多） | 归属，**一个只能一个品牌**（`brand_id` 单值） |
-| 自己还有层级吗 | 没有 | 没有 | **有**：品牌按 `category` 归拢（乳品 / 零食 / 日化…） |
-| 计数含义 | 组内**在库**数量（`status='active'`） | 挂这个标签的**档案数**，不看库存 | 属于这个品牌的**档案数** |
-| 侧栏点它 | 回首页清单，按组筛 | 进商品库，按标签筛 | 进商品库，按品牌筛 |
-| 能做什么 | 新建、改名、删（组内物品转未分组） | 新建、改名、删（只解绑，商品不删） | 在商品档案里新建；改分类走接口（商品变无品牌，商品不删） |
+| | 分组 `groups` | 标签 `tags` | 品牌 `brands` | 食材 `ingredients` |
+|---|---|---|---|---|
+| 挂在谁身上 | 物品批次 `items` | 商品档案 `skus` | 商品档案 `skus` | **两者都挂**（`items.ingredient_id` + `skus.ingredient_id`） |
+| 关系 | 归属，**一个只能一个组**（`group_id` 单值） | 描述，**一个可挂多个**（`sku_tags` 多对多） | 归属，**一个只能一个品牌**（`brand_id` 单值） | 归属，**一个只能一个食材**（单值，指向受限词表） |
+| 取值自由吗 | 自由建组 | 自由建标签 | 自由建品牌 | **不自由**：只能从 `ingredients` 表里选，名字受正则限制 |
+| 自己还有层级吗 | 没有 | 没有 | **有**：品牌按 `category` 归拢（乳品 / 零食 / 日化…） | **有**：食材按 `kind` 归拢（蛋奶 / 蔬菜 / 菌菇 / 肉类 / 水产 / 主食 / 豆制品 / 水果 / 干货 / 其他） |
+| 计数含义 | 组内**在库**数量（`status='active'`） | 挂这个标签的**档案数**，不看库存 | 属于这个品牌的**档案数** | 侧栏只列 `item_count > 0` 的（在库批次），管理页另给 `item_count` / `sku_count` |
+| 侧栏点它 | 回首页清单，按组筛 | 进商品库，按标签筛 | 进商品库，按品牌筛 | 回首页清单，按食材筛（**和分组可叠加**） |
+| 能做什么 | 新建、改名、删（组内物品转未分组） | 新建、改名、删（只解绑，商品不删） | 在商品档案里新建；改分类走接口（商品变无品牌，商品不删） | 新建、改名、改大类、加别名、删（**被引用时 409，不解绑**） |
 
 **标签和品牌为什么互斥**：两者都筛商品库，同时生效就是求交集，通常直接空列表。所以点标签会清掉品牌、点品牌会清掉标签，URL 上永远只有 `?tag=` 或 `?brand=` 其中一个。
+
+**食材和分组为什么不互斥**：一个管「东西在哪」（冰箱 / 冷冻层），一个管「这是什么东西」（鸡蛋 / 白菜），两个一起用才是「冰箱里的鸡蛋」。所以 `pickIngredient()` 不动 `activeGroup`，URL 上 `?group=1&ingredient=3` 可以同时存在。
+
+**食材为什么不能自由输入**：它是给食记（`E:\tools\cook`，同一台 HA 上的另一个加载项）对菜谱配料用的。菜谱里写的「鸡蛋」「番茄」要和库存对得上，靠的是**名字精确**——自由文本会出现「鸡蛋」「鲜鸡蛋」「土鸡蛋」三种写法，对不上就永远判成缺料。所以：
+
+- 名字只允许中文、字母、数字，**不允许空格、括号、标点**，≤ 8 字（`INGREDIENT_NAME_RE`）。「鸡蛋（散装）」这种直接 400，前端新建框里也会立刻提示。
+- 同义词走 `aliases`（逗号分隔，≤ 4 个），例如 番茄 = `西红柿,洋柿子`。食记会拿别名一起匹配。
+- 它是**粗分类**，不是具体商品名：录「白菜」而不是「胶州大白菜 500g」。具体品名留在商品的 `name` 上，两者各管一层。
+
+**为什么要同时挂在商品档案和批次上**：商品档案上挂的是「这类东西是什么」，入库时批次**自动继承**（`service.adjust_stock()` 里从 `skus.ingredient_id` 复制）；但真正决定「冰箱里有没有」的是**批次**——同一个商品可能一半吃了一半还冻着。所以清单一律按批次的 `ingredient_id` 算，改商品档案的食材不会追溯改历史批次的归类（和保质期同一条原则：档案是模板，批次是快照）。
+
+**自动归类**：老数据升级上来时 `ingredient_id` 都是 0（迁移只加列，绝不猜名）。管理页的「试算一下」会按商品名给出建议：`_norm_food()` 去掉括号内容、标点、空白后，用「完全相等 100 分 + 包含则按长度得分」的方式找最长命中——`大白菜 → 白菜`、`西红柿 → 番茄`（走别名）、`鸡胸肉 → 鸡肉`；同分命中两个不同食材就记 `ambiguous` 并跳过，不瞎猜。**必须点确认才落库**，而且只填 `ingredient_id = 0` 的记录，已经手选过的绝不覆盖。
+
+**默认食材是种子，不是固定项**：首次建库时种 76 条（`DEFAULT_INGREDIENTS`），`meta` 表记一个 `ingredients_seed` 标记，只种一次。用户删掉的默认食材**重启不会复活**——和 `options_seed` 同一套机制。
+
+**删除为什么是硬拦截**：分组/标签/品牌删掉时是「就地解绑」（物品转未分组、商品不删），因为那些是归类便利；食材是食记的匹配依据，悄悄把 10 条记录的食材清成 0 会让「能做啥」突然变少且查不出原因。所以 `DELETE /api/ingredients/{id}` 在有引用时直接 409，让用户先处理那几条记录。
+
+**首页和侧栏的计数口径**：侧栏「全部食材」显示的是**当前清单的件数**（和「分组 → 全部」一致，不是字典条数 76 那个概念）；每个食材后面的数字是它在库的批次数；「未归类」只在真有 `ingredient_id = 0` 的批次时才出现。
+
+---
+
+## 添加功能该去什么地方
 
 **品牌为什么不直接存商品上**：同一品牌会被十几个商品用到，改名、改分类要能一处改完全生效；侧栏还要按品牌分类归拢。存成文本字段这两件事都做不到。
 
@@ -363,13 +387,30 @@ routes.create_item()
 
 二维码必须始终白底（`.label-qr { background: #fff }`）：SVG 是黑色模块 + 透明底，深色模式下不铺白就消失了。打印时 `body` 也要强制白底，否则暗色主题会把整张纸染黑。
 
+### 场景 16：改食材行为
+
+食材是「受限词表 + 别名 + 自动归类」三件事，改的地方各不相同：
+
+| 想做什么 | 改哪里 |
+|---|---|
+| 放宽/收紧名字规则 | `service.py` 的 `INGREDIENT_NAME_RE` / `MAX_INGREDIENT_NAME_LEN`；前端 `IngredientsView.vue` 的 `nameProblem()` 是同一套规则的即时提示，要一起改 |
+| 加一个大类 | `service.py` 的 `INGREDIENT_KINDS`（顺序即侧栏/管理页的显示顺序）；老数据里该大类的食材不受影响 |
+| 别名上限改了 | `service.py` 的 `MAX_INGREDIENT_ALIASES` |
+| 改默认食材清单 | `service.py` 的 `DEFAULT_INGREDIENTS`。**只对新库生效**——`meta.ingredients_seed` 已经写过一次，老库不会补种；要补给老库得手动删掉那行 meta 标记，或者让用户自己加 |
+| 改自动归类的打分规则 | `service.py` 的 `_norm_food()` / `_guess_ingredient()`。改完先跑 `POST /api/ingredients/auto-assign {apply:false}` 看一遍建议再落库 |
+| 让排序按拼音/字数而不是大类 | `service.list_ingredients()` 末尾的重排那段。**不要改 `repository.list_ingredients` 的 ORDER BY 来排中文**：SQLite 按 UTF-8 字节比，中文会排成「主食、蔬菜、水果…」这种莫名其妙的位置 |
+| 删除时改成「自动解绑」 | `service.delete_ingredient()` 的 409 分支。语义上不建议——食记会因此悄悄少做几道菜 |
+| 食记按新别名匹配 | 别名本身就会随 `list_items` 的 `ingredient_aliases` 一起下发，食记侧不用改；但**改完要等它的缓存过期**（`pantry_cache_seconds`，默认 60s） |
+
+> 食材是唯一一个「名字被另一个应用依赖」的字段。改名前先想一下：食记里那些菜谱的配料写的是哪个名字，改完是否还能对上（对不上就会从「能做」变「差一样」，而且不会报错）。
+
 ---
 
 ## API 一览
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/items?filter=&q=&group=` | filter: active / soon / expired / used / tossed；group: all / none / 分组 id；每条带 `tags`（从关联商品档案借来的，手工散装录入为 `[]`） |
+| GET | `/api/items?filter=&q=&group=&ingredient=` | filter: active / soon / expired / used / tossed；group: all / none / 分组 id；ingredient: all / none / 食材 id（与 group 可同时传）；每条带 `tags`（从关联商品档案借来的，手工散装录入为 `[]`）和 `ingredient` / `ingredient_kind` / `ingredient_aliases`（未归类时为 `""`） |
 | GET | `/api/items/{id}` | 单条详情，编辑页回填用；不存在返回 404 |
 | POST | `/api/items` | 新建，201 + 完整记录 |
 | PUT / PATCH | `/api/items/{id}` | 部分更新（两者共用同一 handler） |
@@ -405,10 +446,15 @@ routes.create_item()
 | POST | `/api/options` | 新建候选 `{kind: 'category'\|'location', name}`；重名返回已有的那条 |
 | PATCH | `/api/options/{id}` | 改名。**会连带 UPDATE items / skus 上同名文本**，返回 `changed` = 一起改掉的记录数 |
 | DELETE | `/api/options/{id}` | 删候选；还有记录在用时 409，不会把记录上的分类抹掉 |
+| GET | `/api/ingredients` | 食材字典：`{ingredients: [{id,name,kind,aliases,unit,sort,item_count,sku_count}], kinds, untagged}`；`item_count` 是在库批次数、`sku_count` 是商品档案数；按 `INGREDIENT_KINDS` 固定顺序分组，不按拼音/字节 |
+| POST | `/api/ingredients` | 新建 `{name, kind, aliases, unit}`；名字过 `INGREDIENT_NAME_RE`（中文/字母/数字，≤8 字），大类必须在内置 10 类里；重名不报错，返回已有那条并带 `created: false` |
+| PATCH | `/api/ingredients/{id}` | 改名 / 改大类 / 改别名；改名的唯一性同样校验 |
+| DELETE | `/api/ingredients/{id}` | **有引用直接 409**（返回被多少条 items/skus 引用），不做解绑 |
+| POST | `/api/ingredients/auto-assign` | 自动归类：`{apply: false}` 只试算返回建议列表，`{apply: true}` 落库；只填 `ingredient_id = 0` 的记录，`ambiguous` 的跳过 |
 | POST | `/api/media` | **上传主图**：请求体直接是图片字节，`Content-Type` 限 `image/jpeg\|png\|webp`，≤5MB；返回 `{path, bytes}`，path 写进 `skus.image` |
 | DELETE | `/api/media/{name}` | 删图（换图 / 删商品时由后端自动调用，前端一般不用管） |
 | GET | `/api/lookup?barcode=` | 先查本地历史（旧流程保留，新界面不再依赖） |
-| GET | `/api/export` | 全量 JSON 下载（version 6），含 `items` / `skus` / `brands` / `tags` / `sku_tags` / `options` / `logs`，前五张表保留原 id（**图片文件不在 JSON 里**，只带 `skus.image` 路径） |
+| GET | `/api/export` | 全量 JSON 下载（version 7），含 `items` / `skus` / `brands` / `tags` / `sku_tags` / `options` / `ingredients` / `logs`，前六张表保留原 id（**图片文件不在 JSON 里**，只带 `skus.image` 路径） |
 | POST | `/api/import` | 全量替换；旧格式（只有 items）导入时保留商品库，返回 `catalog: "kept"`。备份里没有 `logs` 键则清空流水（库存已换了一套，旧流水留着统计会自相矛盾）。**导入前自动整库快照**到 `data/backup/auto-*.db`（保留 5 份），文件名在返回的 `backup` 里 |
 | GET | `/health` `/ready` | 存活 / 就绪（HA watchdog 打 /health） |
 
@@ -423,8 +469,10 @@ items(
   id, name, barcode, category, qty, unit, location,
   sku_id,             -- 关联的商品档案，0 = 手工散装录入
   group_id,           -- 所属分组，0 = 未分组（不设外键，删组时手动归零）
+  ingredient_id,      -- 所属食材，0 = 未归类（指向 ingredients，入库时从档案继承）
   expire_on,          -- YYYY-MM-DD，空 = 未标日期
-  produced_on,        -- YYYY-MM-DD，生产日期，空 = 不知道（进度条退回用入库日）
+  produced_on,        -- YYYY-MM-DD，生产日期，空 = 不知道（进度条退回用添加日期）
+  added_on,           -- YYYY-MM-DD，添加（买入/入库）日期，只填到期日时进度从这天算
   note,
   status,             -- active | used | tossed
   created_at, updated_at
@@ -440,6 +488,7 @@ skus(
   id, code,           -- 商品码，唯一；扫码 +1/-1 都认它
   name, category, unit, location, group_id,
   brand_id,           -- 所属品牌，0 = 无品牌（单值，跟 tags 的多对多不同）
+  ingredient_id,      -- 所属食材，0 = 未归类。入库时批次继承这一格
   image,              -- 主图路径 /media/xxxx.jpg，空 = 没图。字节在磁盘不在这里
   shelf_life_days,    -- 入库时按这个天数自动算到期日，0 = 不算
   note, created_at, updated_at
@@ -449,6 +498,14 @@ brands(
   id, name,           -- 品牌名唯一，如「伊利」
   category,           -- 品牌分类，如「乳品」。侧栏按它给品牌归组
   sort, created_at
+)
+
+ingredients(          -- 食材字典：受限词表，商品和批次各挂一个，食记按它对菜谱配料
+  id,
+  name,               -- 名称唯一，只允许中文/字母/数字，≤8 字，如「鸡蛋」「白菜」
+  kind,               -- 大类：蛋奶/蔬菜/菌菇/肉类/水产/主食/豆制品/水果/干货/其他
+  aliases,            -- 别名，逗号分隔，≤4 个，如「西红柿,洋柿子」。食记一起匹配
+  unit, sort, created_at
 )
 
 meta(                 -- 杂项键值。options_seed 标记默认候选已种过（有它才不会把删掉的默认项重启补回来）
@@ -494,7 +551,7 @@ stock_logs(           -- 库存流水：每次入库/出库一行，统计页的
 
 否则每天要跑一遍 UPDATE，而且状态和日期两份口径迟早打架。要查"哪些过期了"，永远用 `expire_on < 今天` 现算。
 
-**到期进度条怎么算**：`(今天 − 起点) ÷ (到期日 − 起点)`。起点优先用 `produced_on`（生产日期），没填就退回入库日——包装上只印到期日的东西也能画出进度，只是不那么准。百分比不落库：它每天都在变，存下来第二天就是错的。颜色只看还剩几天（过期红 / ≤3 天橙 / 其余绿），和清单徽章同一套口径，所以逻辑只写在 `data/options.ts` 的 `expireProgress()` 里，三个页面共用。
+**到期进度条怎么算**：`(今天 − 起点) ÷ (到期日 − 起点)`。起点依次取 `produced_on`（生产日期）→ `added_on`（添加日期）→ `created_at` 前 10 位（入库日）。包装上只印到期日的东西也能画出进度；「添加日期」在录入页可以改，买了好几天才补录也能算准——不然今天录的东西进度永远是 0%。百分比不落库：它每天都在变，存下来第二天就是错的。颜色只看还剩几天（过期红 / ≤3 天橙 / 其余绿），和清单徽章同一套口径，所以逻辑只写在 `data/options.ts` 的 `expireProgress()` 里，三个页面共用。
 
 **分组为什么用 id 而不是名字**：改名只动 `groups` 一行，不必更新所有物品；删组也是 `UPDATE items SET group_id = 0`，物品数据不丢。
 
@@ -508,23 +565,24 @@ stock_logs(           -- 库存流水：每次入库/出库一行，统计页的
 
 ```json
 {
-  "version": 6,
+  "version": 7,
   "exported_at": "2026-12-01T19:20:00",
-  "items":   [ ... ],          // 物品批次（含 produced_on 生产日期）
-  "skus":    [ ... ],          // 商品档案（含 brand_id / image 路径）
+  "items":   [ ... ],          // 物品批次（含 produced_on 生产日期、added_on 添加日期、ingredient_id）
+  "skus":    [ ... ],          // 商品档案（含 brand_id / ingredient_id / image 路径）
   "brands":  [ ... ],          // 品牌档案（含分类）
   "tags":    [ ... ],          // 标签
   "sku_tags": [{"sku_id": 1, "tag_id": 3}],
   "options": [{"id": 1, "kind": "category", "name": "乳制品", "sort": 1}],
+  "ingredients": [{"id": 1, "name": "鸡蛋", "kind": "蛋奶", "aliases": "蛋,土鸡蛋", "unit": "", "sort": 1}],
   "logs":    [ ... ]           // 库存流水，恢复后出库统计才不会空
 }
 ```
 
-前五张表**保留原 id**：`items.sku_id`、`sku_tags`、`skus.brand_id` 都靠 id 关联，重新编号等于把关系撕断。导入是"先清空再写入"，所以沿用旧 id 不会撞主键。
+前六张表**保留原 id**：`items.sku_id`、`items.ingredient_id`、`sku_tags`、`skus.brand_id`、`skus.ingredient_id` 都靠 id 关联，重新编号等于把关系撕断。导入是"先清空再写入"，所以沿用旧 id 不会撞主键。旧备份没有 `ingredients` 段时，导入只替换商品那套数据，**现有食材字典原样保留**（不然用户误点一次旧备份，辛辛苦苦整理的食材就没了）。
 
 **图片不在备份里**：JSON 只带 `image` 路径。要完整搬家就连 `backend/data/media/`（加载项里是 `/data/media`）一起拷。
 
-旧备份（`version` 缺省、只有 `items`）照样能导，此时商品档案和标签**保持不动**——不然用户误点一次旧备份，辛苦填的商品就没了。`version ≤ 3` 的备份没有 `brands` 段，导入后商品全部变成「无品牌」；`version ≤ 4` 的没有 `produced_on`，导入后生产日期为空（进度条退回入库日）；`version ≤ 5` 的没有 `options`，导入后按记录里的值自动收编进字典。其余照常。
+旧备份（`version` 缺省、只有 `items`）照样能导，此时商品档案和标签**保持不动**——不然用户误点一次旧备份，辛苦填的商品就没了。`version ≤ 3` 的备份没有 `brands` 段，导入后商品全部变成「无品牌」；`version ≤ 4` 的没有 `produced_on`，导入后生产日期为空（进度条退回入库日）；`version ≤ 5` 的没有 `options`，导入后按记录里的值自动收编进字典；`version ≤ 6` 的没有 `ingredients` 段，导入后食材字典和所有 `ingredient_id` **保持原样**（不会因为导了老备份就丢掉整理好的食材）。其余照常。
 
 **分类和位置为什么是「字典表 + 文本字段」**：`items` / `skus` 上存的仍然是文本（统计、导出、HA 传感器全按文本读，改成 id 是一次大迁移），`options` 表只管两件事——下拉里有哪些候选、改名时把同名文本一起改掉。启动时会自动把库里已有但不在候选里的值收编进来，所以老库升级后不会出现「选不到自己在用的分类」。手机上的表单用 `<select>` 而不是 `<input list>`：datalist 在 iOS Safari / 微信内置浏览器里大多不弹候选，看起来就像个改不动的输入框。
 
@@ -636,7 +694,7 @@ HA 的 ingress 会把页面挂在 `/api/hassio_ingress/<token>/` 下，并且**�
 | 商品图片 | `/data/media/` | 图片字节不进数据库 |
 | 自动备份 | `/data/backup/` | 每次导入前留 5 份快照 |
 
-从本地开发环境搬到 HA：设置 → 导出（version 6 的 JSON）→ HA 里导入。
+从本地开发环境搬到 HA：设置 → 导出（version 7 的 JSON，含食材字典）→ HA 里导入。
 **JSON 只带图片路径、不带字节**，图片要另拷 `/data/media/`，否则商品显示成没图。
 
 ### 6. 升级
@@ -886,6 +944,9 @@ powershell -c "(Get-NetIPAddress -AddressFamily IPv4).IPAddress"   # 或 ipconfi
 | iPhone 拍的 HEIC 传不上去 | 浏览器 `createImageBitmap` 解不了 HEIC，代码会提示换格式。相机设置里改成「兼容性最佳」，或直接截图 |
 | 单位下拉里冒出一个「XX（旧值）」 | 老数据的单位不在清单里（比如「公斤」），`select` 会额外渲染这一项兜住，别手动删——删了就等于悄悄改数据 |
 | 点标签筛选后品牌筛选没了 | 故意的：两者都筛商品库，同时生效等于求交集，通常直接空列表。URL 上永远只有 `?tag=` 或 `?brand=` 之一 |
+| 食材列表里「主食、蔬菜、水果」排在最前面，和预期顺序不一样 | SQLite 的 `ORDER BY name` 是按 UTF-8 字节比，中文顺序没有意义。`repository.list_ingredients` 只按 `sort` 取，分组顺序在 `service.list_ingredients` 里用 `INGREDIENT_KINDS` 重排 |
+| 食材名存不进去，400 提示「只能用中文、字母、数字」 | 名字里带了空格、括号、标点（「鸡蛋（散装）」）。食材要拿去做菜谱配料的精确匹配，这些字符会让对不上。改成 `鸡蛋`，括号里的内容放商品名 |
+| 重建前端后页面白屏、资源 404 | 后端 `_setup_static` 把 `index.html` 读进内存（只读一次），新构建的 JS 哈希变了但页面还指向旧的。**重跑 `npm run build` 后必须重启后端进程** |
 
 ---
 
