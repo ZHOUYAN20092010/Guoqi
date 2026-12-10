@@ -61,7 +61,7 @@ onBeforeUnmount(() => {
           </span>
           <span class="create-body">
             <span class="create-name">食材录入</span>
-            <span class="create-note">加一个分类词：鸡蛋、白菜，食记按它对菜谱</span>
+            <span class="create-note">加分类词：鸡蛋、白菜，食记按它对菜谱</span>
           </span>
           <span class="create-arrow" aria-hidden="true">›</span>
         </RouterLink>
