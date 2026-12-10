@@ -261,15 +261,38 @@ def parse_ingredient(raw: str) -> int | None:
     return int(text)
 
 
+def parse_ingredient_kind(raw: str) -> str | None:
+    """
+    把查询参数 ingredient_kind 转成大类的值。
+
+    None = 不限；'none' = 食材没填大类；其余必须是 INGREDIENT_KINDS 里的那一档。
+    和 ingredient 是两个维度：按大类和按单个食材互斥，前端切换时会清掉对方。
+    """
+    text = str(raw or "all").strip()
+    if text in {"", "all"}:
+        return None
+    if text == "none":
+        return "none"
+    if text not in INGREDIENT_KINDS:
+        raise ApiError(400, f"ingredient_kind 只能是 all / none / {'、'.join(INGREDIENT_KINDS)}")
+    return text
+
+
 def list_items(
-    cfg: Any, filter_key: str, keyword: str, group: str = "all", ingredient: str = "all"
+    cfg: Any,
+    filter_key: str,
+    keyword: str,
+    group: str = "all",
+    ingredient: str = "all",
+    ingredient_kind: str = "all",
 ) -> list[dict[str, Any]]:
-    """按分组 + 食材 + 筛选 + 关键词取清单。filter 的语义见 repository.list_items 注释。"""
+    """按分组 + 食材 + 食材大类 + 筛选 + 关键词取清单。语义见 repository.list_items 注释。"""
     if filter_key not in {"active", "used", "tossed", "soon", "expired"}:
         raise ApiError(400, "filter 取值不合法")
 
     group_id = parse_group(group)
     ingredient_id = parse_ingredient(ingredient)
+    kind = parse_ingredient_kind(ingredient_kind)
     today = today_str()
     with db.connect(cfg.db_path) as conn:
         rows = repository.list_items(
@@ -280,6 +303,7 @@ def list_items(
             soon_until=soon_until(today, cfg.soon_days),
             group_id=group_id,
             ingredient_id=ingredient_id,
+            ingredient_kind=kind,
         )
         # 标签是挂在商品档案上的，批次通过 sku_id 借过来展示。
         # 手工散装录入（sku_id = 0）没有标签，这里给空数组，前端不用判 undefined。

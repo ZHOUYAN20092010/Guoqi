@@ -32,8 +32,9 @@ const toggleLabel = computed(() => {
     return store.activeBrandName || store.activeTagName || '全部商品'
   }
   if (route.path === '/') {
-    // 食材筛选会盖住分组标题（页头也是这么显示的），两边口径保持一致
-    if (store.activeIngredientName) return `食材 · ${store.activeIngredientName}`
+    // 食材筛选会盖住分组标题（页头也是这么显示的），两边口径保持一致。
+    // 单个食材和整类共用同一个标签计算属性：同一维度只有一种生效
+    if (store.activeIngredientLabel) return `食材 · ${store.activeIngredientLabel}`
     return store.activeGroupName || '全部分组'
   }
   return '分组、标签、品牌与食材'

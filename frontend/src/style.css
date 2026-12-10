@@ -2061,6 +2061,73 @@ a {
   color: var(--accent);
 }
 
+/* ---------- 食材段：大类标题 + 缩进一层的食材 ----------
+
+   大类行和食材行都是可点的筛选入口，只是粒度不同：
+   大类筛一整类，食材筛单个。靠字号/颜色 + 缩进把层级区分开，
+   否则一长串名字里看不出哪一行是「类」。 */
+.side-item-kind {
+  padding-top: 7px;
+  padding-bottom: 7px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text-2);
+}
+
+/* 组与组之间留一点缝，不然「白菜」和下一个「菌菇」像同一个列表 */
+.side-kind {
+  margin-top: 2px;
+}
+
+.side-row.is-active .side-item-kind {
+  color: var(--accent);
+}
+
+/* 折叠箭头：只控制展开，不切筛选，所以点它不冒泡到筛选行 */
+.side-kind-toggle {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-right: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.kind-chev {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.16s var(--ease);
+}
+
+.side-kind-toggle.is-open .kind-chev {
+  transform: rotate(90deg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .side-kind-toggle:hover {
+    background: var(--fill);
+  }
+}
+
+/* 大类下的食材：缩进一个层级，读起来是「类 → 项」而不是平铺 */
+.side-item-child {
+  padding-left: 28px;
+  font-size: 0.875rem;
+}
+
 /* 触屏没有 hover，操作按钮保持半可见，避免「发现不了能改名」 */
 .side-op {
   position: relative;

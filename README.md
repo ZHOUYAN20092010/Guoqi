@@ -105,12 +105,12 @@ backend/.venv/Scripts/python.exe scripts/seed_demo.py --reset   # 先撤再灌
 | `views/PrintView.vue` | **标签打印页**：勾选商品 → A4 网格排二维码，`window.print()` 走原生打印 | 改贴纸排版、改每页行列 |
 | `views/StatsView.vue` | 统计页：KPI 图标卡、出库趋势、出库分布（分组/品类环形图）、排行、库存构成 | 加图表 |
 | `views/SettingsView.vue` | 导入导出（含商品档案、品牌、标签与食材字典）、商品库 / 品牌管理 / 食材管理入口 | 加设置项 |
-| `components/SideBar.vue` | **左侧栏，四段 + 一组固定入口**：分组（管清单）、标签与品牌（管商品库，品牌按名称平铺，段标题右侧「管理」进 `/brands`）、食材（也管清单，和分组可叠加，只列「现在真有东西」的食材 + 未归类，标题右侧「管理」进 `/ingredients`），都能就地改名/删除；底部六格 新建分组/新建标签/商品库/扫码/统计/设置 同级排列。列表区独立滚动，入口始终可见 | 加侧栏入口、改分组或标签交互 |
+| `components/SideBar.vue` | **左侧栏，四段 + 一组固定入口**：分组（管清单）、标签与品牌（管商品库，品牌按名称平铺，段标题右侧「管理」进 `/brands`）、食材（也管清单，和分组可叠加；按大类分段，大类行点筛整类、右侧箭头只切换该类展开，类下缩进列「现在真有东西」的食材，末行「未归类」，标题右侧「管理」进 `/ingredients`），都能就地改名/删除；底部六格 新建分组/新建标签/商品库/扫码/统计/设置 同级排列。列表区独立滚动，入口始终可见 | 加侧栏入口、改分组或标签交互 |
 | `components/ExpireBar.vue` | **到期进度条**：清单、商品库、录入页预览共用。起点依次取生产日期 → 添加日期 → 入库日；颜色按剩余天数分绿/橙/红 | 改进度口径、改颜色档位 |
 | `components/OptionPicker.vue` | **分类 / 位置选择器**：下拉 + 「＋」弹层新建，两个表单页共用。记录上的值不在候选里时补一条「（旧值）」 | 改分类位置的录入方式 |
 | `components/TabBar.vue` | 底部导航，`tabs` 数组（≥1200 自动隐藏）。形态是**离底 12 的悬浮胶囊**（实底 + 阴影 + 顶部圆角，当前项带淡底），并带一个 `.tabbar-scrim` 渐隐垫层吃掉浮岛下那条缝。改宽度上限、加渐隐都在这两处 | 加/减底部入口 |
 | `components/CreateSheet.vue` | **录入选择层**：底部抽屉（桌面居中），两个入口——商品录入 `/item/new`、食材录入 `/ingredients?new=1`；Esc 与点遮罩关闭，打开时锁背景滚动。类名统一 `create-` 前缀，**不要用 `.sheet`**（打印页的标签网格占着这个名字） | 加一种录入方式、改入口文案 |
-| `stores/items.ts` | 清单状态（筛选、列表、加载态）+ 分组 + 标签 + 品牌（`brands` / `activeBrand` / `brandsError` / `skuRevision`）+ 食材（`ingredients` / `activeIngredient` / `untaggedCount`，和分组可叠加）+ 分类位置候选（`categories` / `locations`） | 加前端状态 |
+| `stores/items.ts` | 清单状态（筛选、列表、加载态）+ 分组 + 标签 + 品牌（`brands` / `activeBrand` / `brandsError` / `skuRevision`）+ 食材（`ingredients` / `activeIngredient` / `activeIngredientKind` / `ingredientGroups` / `untaggedCount`，和分组可叠加，大类与单个食材互斥）+ 分类位置候选（`categories` / `locations`） | 加前端状态 |
 | `data/options.ts` | 单位候选、品牌分类、快速日期、`dateStr()` / `daysLeft()` / `expireProgress()`；物品页和商品页共用。**分类和位置不在这里**，走 `/api/options` | 加一个常用单位或日期快捷项 |
 | `api/client.ts` | 类型化 fetch：4xx 不重试、5xx 重试 3 次、统一 `ApiError` | 加认证头、改重试策略 |
 | `types/index.ts` | 前后端共享的数据结构（手写） | 改字段时必须同步 |
@@ -195,12 +195,14 @@ routes.create_item()
 | 取值自由吗 | 自由建组 | 自由建标签 | 自由建品牌 | **不自由**：只能从 `ingredients` 表里选，名字受正则限制 |
 | 自己还有层级吗 | 没有 | 没有 | **有**：品牌按 `category` 归拢（乳品 / 零食 / 日化…） | **有**：食材按 `kind` 归拢（蛋奶 / 蔬菜 / 菌菇 / 肉类 / 水产 / 主食 / 豆制品 / 水果 / 干货 / 其他） |
 | 计数含义 | 组内**在库**数量（`status='active'`） | 挂这个标签的**档案数**，不看库存 | 属于这个品牌的**档案数** | 侧栏只列 `item_count > 0` 的（在库批次），管理页另给 `item_count` / `sku_count` |
-| 侧栏点它 | 回首页清单，按组筛 | 进商品库，按标签筛 | 进商品库，按品牌筛 | 回首页清单，按食材筛（**和分组可叠加**） |
+| 侧栏点它 | 回首页清单，按组筛 | 进商品库，按标签筛 | 进商品库，按品牌筛 | 回首页清单：点**大类**筛整类、点**食材**筛单个（都**和分组可叠加**） |
 | 能做什么 | 新建、改名、删（组内物品转未分组） | 新建、改名、删（只解绑，商品不删） | 在商品档案里新建；改分类走接口（商品变无品牌，商品不删） | 新建、改名、改大类、加别名、删（**被引用时 409，不解绑**） |
 
 **标签和品牌为什么互斥**：两者都筛商品库，同时生效就是求交集，通常直接空列表。所以点标签会清掉品牌、点品牌会清掉标签，URL 上永远只有 `?tag=` 或 `?brand=` 其中一个。
 
-**食材和分组为什么不互斥**：一个管「东西在哪」（冰箱 / 冷冻层），一个管「这是什么东西」（鸡蛋 / 白菜），两个一起用才是「冰箱里的鸡蛋」。所以 `pickIngredient()` 不动 `activeGroup`，URL 上 `?group=1&ingredient=3` 可以同时存在。
+**食材和分组为什么不互斥**：一个管「东西在哪」（冰箱 / 冷冻层），一个管「这是什么东西」（鸡蛋 / 白菜），两个一起用才是「冰箱里的鸡蛋」。所以 `pickIngredient()` / `pickIngredientKind()` 都不动 `activeGroup`，URL 上 `?group=1&ingredient=3` 或 `?group=1&ingredient_kind=蔬菜` 可以同时存在。
+
+**「大类」和「单个食材」为什么互斥**：它们是同一维度的两种粒度——筛「肉类」时再筛「猪肉」只会得到同一个集合，反而让人以为筛选叠加出了问题。所以两者在 store 里是 `activeIngredient` / `activeIngredientKind` 一对状态：点任一边都会把另一边清空，传 `null`（全部食材）时两边一起清。
 
 **食材为什么不能自由输入**：它是给食记（`E:\tools\cook`，同一台 HA 上的另一个加载项）对菜谱配料用的。菜谱里写的「鸡蛋」「番茄」要和库存对得上，靠的是**名字精确**——自由文本会出现「鸡蛋」「鲜鸡蛋」「土鸡蛋」三种写法，对不上就永远判成缺料。所以：
 
@@ -216,7 +218,7 @@ routes.create_item()
 
 **删除为什么是硬拦截**：分组/标签/品牌删掉时是「就地解绑」（物品转未分组、商品不删），因为那些是归类便利；食材是食记的匹配依据，悄悄把 10 条记录的食材清成 0 会让「能做啥」突然变少且查不出原因。所以 `DELETE /api/ingredients/{id}` 在有引用时直接 409，让用户先处理那几条记录。
 
-**首页和侧栏的计数口径**：侧栏「全部食材」显示的是**当前清单的件数**（和「分组 → 全部」一致，不是字典条数 76 那个概念）；每个食材后面的数字是它在库的批次数；「未归类」只在真有 `ingredient_id = 0` 的批次时才出现。
+**首页和侧栏的计数口径**：侧栏「全部食材」显示的是**当前清单的件数**（和「分组 → 全部」一致，不是字典条数 76 那个概念）；大类行是该类下在库批次的合计，每个食材后面的数字是它自己的在库批次数；「未归类」只在真有 `ingredient_id = 0` 的批次时才出现。侧栏食材段**只列有库存的大类**，空类不占位置。
 
 ---
 
@@ -395,7 +397,8 @@ routes.create_item()
 | 想做什么 | 改哪里 |
 |---|---|
 | 放宽/收紧名字规则 | `service.py` 的 `INGREDIENT_NAME_RE` / `MAX_INGREDIENT_NAME_LEN`；前端 `IngredientsView.vue` 的 `nameProblem()` 是同一套规则的即时提示，要一起改 |
-| 加一个大类 | `service.py` 的 `INGREDIENT_KINDS`（顺序即侧栏/管理页的显示顺序）；老数据里该大类的食材不受影响 |
+| 加一个大类 | `service.py` 的 `INGREDIENT_KINDS`（顺序即侧栏/管理页的显示顺序）；侧栏无需改动，`ingredientGroups` 直接按这份顺序分段。老数据里该大类的食材不受影响 |
+| 改侧栏食材段的分层 | `stores/items.ts` 的 `ingredientGroups`（分段与计数）+ `SideBar.vue` 的 `pickIngredientKind()` / `collapsedKinds`（点大类筛整类、箭头只折叠）；按大类筛选的后端入口在 `repository.list_items` 的 `ingredient_kind` 分支 |
 | 别名上限改了 | `service.py` 的 `MAX_INGREDIENT_ALIASES` |
 | 改默认食材清单 | `service.py` 的 `DEFAULT_INGREDIENTS`。**只对新库生效**——`meta.ingredients_seed` 已经写过一次，老库不会补种；要补给老库得手动删掉那行 meta 标记，或者让用户自己加 |
 | 改自动归类的打分规则 | `service.py` 的 `_norm_food()` / `_guess_ingredient()`。改完先跑 `POST /api/ingredients/auto-assign {apply:false}` 看一遍建议再落库 |
@@ -413,7 +416,7 @@ routes.create_item()
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/items?filter=&q=&group=&ingredient=` | filter: active / soon / expired / used / tossed；group: all / none / 分组 id；ingredient: all / none / 食材 id（与 group 可同时传）；每条带 `tags`（从关联商品档案借来的，手工散装录入为 `[]`）和 `ingredient` / `ingredient_kind` / `ingredient_aliases`（未归类时为 `""`） |
+| GET | `/api/items?filter=&q=&group=&ingredient=&ingredient_kind=` | filter: active / soon / expired / used / tossed；group: all / none / 分组 id；ingredient: all / none / 食材 id；ingredient_kind: all / none / 食材大类（侧栏点大类时用，`none` = 食材没填大类，和「没挂食材」的 `ingredient=none` 不是一回事）；三者可同时传；每条带 `tags`（从关联商品档案借来的，手工散装录入为 `[]`）和 `ingredient` / `ingredient_kind` / `ingredient_aliases`（未归类时为 `""`） |
 | GET | `/api/items/{id}` | 单条详情，编辑页回填用；不存在返回 404 |
 | POST | `/api/items` | 新建，201 + 完整记录 |
 | PUT / PATCH | `/api/items/{id}` | 部分更新（两者共用同一 handler） |

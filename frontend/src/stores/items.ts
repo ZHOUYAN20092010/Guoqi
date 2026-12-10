@@ -62,6 +62,14 @@ export const useItemsStore = defineStore('items', () => {
   const ingredients = ref<Ingredient[]>([])
   const ingredientKinds = ref<string[]>([])
   const activeIngredient = ref<GroupKey>(null)
+  /**
+   * 食材大类筛选（侧栏「食材」段的小标题行）。
+   *
+   * 和 activeIngredient 是**同一维度的两种粒度**，所以互斥：
+   * 点了「肉类」就不再看单个「猪肉」，反之亦然。切分组时同样不清它。
+   * null = 不限，'none' = 食材没填大类，其余 = 该大类原文。
+   */
+  const activeIngredientKind = ref<string | null>(null)
 
   /**
    * 商品标签（侧栏第二段）。
@@ -116,6 +124,11 @@ export const useItemsStore = defineStore('items', () => {
     return String(activeIngredient.value)
   }
 
+  /** 大类筛选的查询参数。activeIngredientKind 已经是后端认的值，直接给 */
+  function ingredientKindParam(): string {
+    return activeIngredientKind.value ?? 'all'
+  }
+
   async function fetchItems() {
     // 竞态保护：搜索防抖 300ms、切筛选也只有一个方向，
     // 但慢网络下「牛」的响应可能比「牛奶」晚到，后到的旧结果会把新列表盖掉。
@@ -129,6 +142,7 @@ export const useItemsStore = defineStore('items', () => {
         sort: 'expire',
         group: groupParam(),
         ingredient: ingredientParam(),
+        ingredient_kind: ingredientKindParam(),
       })
       if (keyword.value.trim()) params.set('q', keyword.value.trim())
       const data = await api.get<Item[]>(`/api/items?${params.toString()}`)
@@ -313,8 +327,25 @@ export const useItemsStore = defineStore('items', () => {
 
   /** 切食材筛选：和切分组一样立刻重拉列表 */
   async function setIngredient(next: GroupKey, sync = true) {
-    const changed = activeIngredient.value !== next
+    // 和「按大类筛」是同一维度的两种粒度：这次点了什么就以什么为准。
+    // next = null（全部食材）也要把大类清掉，否则点「全部」还在筛着「肉类」。
+    const changed = activeIngredient.value !== next || activeIngredientKind.value !== null
     activeIngredient.value = next
+    activeIngredientKind.value = null
+    if (!sync || !changed) return
+    await fetchItems()
+  }
+
+  /**
+   * 切食材大类：侧栏点「肉类」「蔬菜」这些标题行时用。
+   *
+   * 和 setIngredient 镜像：选了整类就把单个食材让出来，免得两个条件求交集后空表；
+   * 传 null（全部食材）时同样两边都清。key = 'none' 表示「食材没填大类」的那一组。
+   */
+  async function setIngredientKind(next: string | null, sync = true) {
+    const changed = activeIngredientKind.value !== next || activeIngredient.value !== null
+    activeIngredientKind.value = next
+    activeIngredient.value = null
     if (!sync || !changed) return
     await fetchItems()
   }
@@ -328,10 +359,59 @@ export const useItemsStore = defineStore('items', () => {
     )
   })
 
+  /** 当前食材大类名，页头标题用；没有大类筛选时是空串 */
+  const activeIngredientKindName = computed(() => {
+    if (activeIngredientKind.value === null) return ''
+    if (activeIngredientKind.value === 'none') return '未分类'
+    return activeIngredientKind.value
+  })
+
+  /** 页头「食材 · X」统一取这个：按单个食材和按大类只有一种生效 */
+  const activeIngredientLabel = computed(
+    () => activeIngredientName.value || activeIngredientKindName.value,
+  )
+
   /** 侧栏只列「现在真有东西」的食材，几十个空食材堆在侧栏没人看 */
   const stockedIngredients = computed(() =>
     ingredients.value.filter((item) => item.item_count > 0),
   )
+
+  /**
+   * 侧栏「食材」段的分段：大类标题 + 该类下在库的食材。
+   *
+   * 顺序用后端给的固定顺序（蛋奶、蔬菜、菌菇、肉类……），
+   * 没填大类的食材兜到最后一段「未分类」；空的段直接不显示，
+   * 免得侧栏被十个标题撑长。
+   */
+  const ingredientGroups = computed(() => {
+    const pool = stockedIngredients.value
+    const order = ingredientKinds.value.length
+      ? ingredientKinds.value
+      : [...new Set(pool.map((item) => item.kind).filter(Boolean))]
+
+    const groups = order
+      .map((kind) => {
+        const items = pool.filter((item) => item.kind === kind)
+        return {
+          key: kind,
+          label: kind,
+          items,
+          count: items.reduce((sum, item) => sum + item.item_count, 0),
+        }
+      })
+      .filter((group) => group.items.length > 0)
+
+    const blank = pool.filter((item) => !item.kind)
+    if (blank.length) {
+      groups.push({
+        key: 'none',
+        label: '未分类',
+        items: blank,
+        count: blank.reduce((sum, item) => sum + item.item_count, 0),
+      })
+    }
+    return groups
+  })
 
   /** 未归类的在库条数：老数据没挂食材时给个数字，点进去就能补 */
   const untaggedCount = ref(0)
@@ -392,7 +472,11 @@ export const useItemsStore = defineStore('items', () => {
     ingredientKinds,
     activeIngredient,
     activeIngredientName,
+    activeIngredientKind,
+    activeIngredientKindName,
+    activeIngredientLabel,
     stockedIngredients,
+    ingredientGroups,
     untaggedCount,
     fetchItems,
     fetchGroups,
@@ -405,6 +489,7 @@ export const useItemsStore = defineStore('items', () => {
     setTag,
     setBrand,
     setIngredient,
+    setIngredientKind,
     touchSkus,
   }
 })

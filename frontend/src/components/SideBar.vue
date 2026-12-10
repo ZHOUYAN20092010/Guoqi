@@ -8,6 +8,10 @@
   - 食材 → 首页清单（items），商品和批次都可挂，计数看在库批次。
     食材和分组是**可叠加**的两个维度（冰箱 + 鸡蛋），切一个不清另一个。
 
+  食材段按**大类分档**（蛋奶、蔬菜、菌菇、肉类……），和食材管理页的分段同一份顺序：
+  大类那行点一下筛整类，右侧箭头只负责收起/展开该类的食材；
+  默认全展开，收起的记忆只存在这个组件里，刷新就恢复。
+
   食材段只列「现在真有东西」的食材 + 「未归类」那一行：
   食材表可能有几十项，空的全列出来只会把侧栏撑长。
 
@@ -57,8 +61,10 @@ const {
   brands,
   activeBrand,
   stockedIngredients,
+  ingredientGroups,
   untaggedCount,
   activeIngredient,
+  activeIngredientKind,
 } = storeToRefs(store)
 
 // 分组那段的状态
@@ -144,6 +150,31 @@ async function pickIngredient(key: GroupKey) {
     await store.setIngredient(key)
   }
   emit('close')
+}
+
+/**
+ * 点大类标题：筛这一整类，和选单个食材互斥（store 会清掉对方）。
+ * 顺手把这一组展开——收起状态下点标题却看不到内容，会以为是没筛上。
+ */
+async function pickIngredientKind(key: string) {
+  collapsedKinds.value[key] = false
+  if (route.path !== '/') {
+    await store.setIngredientKind(key, false)
+    void router.push('/')
+  } else {
+    await store.setIngredientKind(key)
+  }
+  emit('close')
+}
+
+/**
+ * 大类的折叠状态。只记「被收起的那些」，没记过的一律当展开——
+ * 这样新增大类、换了账号都不会莫名其妙全是收起的。
+ */
+const collapsedKinds = ref<Record<string, boolean>>({})
+
+function toggleKind(key: string) {
+  collapsedKinds.value[key] = !collapsedKinds.value[key]
 }
 
 /**
@@ -572,7 +603,10 @@ async function confirmDeleteTag() {
           type="button"
           :class="{
             'is-active':
-              activeIngredient === null && activeGroup === null && route.path === '/',
+              activeIngredient === null &&
+              activeIngredientKind === null &&
+              activeGroup === null &&
+              route.path === '/',
           }"
           @click="pickIngredient(null)"
         >
@@ -580,17 +614,47 @@ async function confirmDeleteTag() {
           <span class="side-count">{{ activeTotal }}</span>
         </button>
 
-        <button
-          v-for="ing in stockedIngredients"
-          :key="ing.id"
-          class="side-item"
-          type="button"
-          :class="{ 'is-active': activeIngredient === ing.id && route.path === '/' }"
-          @click="pickIngredient(ing.id)"
-        >
-          <span class="side-name">{{ ing.name }}</span>
-          <span class="side-count">{{ ing.item_count }}</span>
-        </button>
+        <!-- 大类 → 该类在库食材。大类行点筛整类，箭头只切换展开 -->
+        <template v-for="group in ingredientGroups" :key="group.key">
+          <div
+            class="side-row side-kind"
+            :class="{ 'is-active': activeIngredientKind === group.key && route.path === '/' }"
+          >
+            <button
+              class="side-item side-item-plain side-item-kind"
+              type="button"
+              @click="pickIngredientKind(group.key)"
+            >
+              <span class="side-name">{{ group.label }}</span>
+              <span class="side-count">{{ group.count }}</span>
+            </button>
+            <button
+              class="side-kind-toggle"
+              type="button"
+              :class="{ 'is-open': !collapsedKinds[group.key] }"
+              :aria-expanded="!collapsedKinds[group.key]"
+              :aria-label="`展开或收起${group.label}`"
+              @click.stop="toggleKind(group.key)"
+            >
+              <svg class="kind-chev" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m9 6 6 6-6 6" />
+              </svg>
+            </button>
+          </div>
+
+          <button
+            v-for="ing in group.items"
+            v-show="!collapsedKinds[group.key]"
+            :key="ing.id"
+            class="side-item side-item-child"
+            type="button"
+            :class="{ 'is-active': activeIngredient === ing.id && route.path === '/' }"
+            @click="pickIngredient(ing.id)"
+          >
+            <span class="side-name">{{ ing.name }}</span>
+            <span class="side-count">{{ ing.item_count }}</span>
+          </button>
+        </template>
 
         <button
           v-if="untaggedCount"

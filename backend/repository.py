@@ -46,6 +46,7 @@ def list_items(
     soon_until: str,
     group_id: int | None = None,
     ingredient_id: int | None = None,
+    ingredient_kind: str | None = None,
 ) -> list[dict[str, Any]]:
     """
     按筛选条件取清单。
@@ -59,6 +60,8 @@ def list_items(
 
     group_id：None = 不限分组，0 = 只看未分组，>0 = 只看该分组。
     ingredient_id：同上，None = 不限食材，0 = 只看未归类，>0 = 只看该食材。
+    ingredient_kind：None = 不限，'none' = 挂了食材但食材没填大类，其他 = 该大类。
+                     （「没挂食材」属于 ingredient_id=0，和这里的 'none' 不是一回事）
 
     左连 groups / ingredients 把名字一起带出来：前端卡片直接显示、食记那边
     也靠 ingredient 这个字段做菜谱匹配，都不用二次查询。
@@ -101,6 +104,14 @@ def list_items(
     if ingredient_id is not None:
         sql += " AND items.ingredient_id = ?"
         params.append(ingredient_id)
+
+    # 大类筛选：侧栏「食材」段按肉类 / 蔬菜 / 调料那几档点进来时用。
+    # 只按 ingredients.kind 过滤，没挂食材的记录（ingredient_id=0）任何大类都不属于。
+    if ingredient_kind == "none":
+        sql += " AND items.ingredient_id != 0 AND COALESCE(ingredients.kind, '') = ''"
+    elif ingredient_kind:
+        sql += " AND ingredients.kind = ?"
+        params.append(ingredient_kind)
 
     # 搜索：名称 / 条码 / 位置三个字段模糊匹配
     if keyword:

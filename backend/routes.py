@@ -101,12 +101,13 @@ async def ready(request: web.Request) -> web.Response:
 
 async def list_items(request: web.Request) -> web.Response:
     """
-    GET /api/items?filter=active&q=牛奶&group=2&ingredient=5
+    GET /api/items?filter=active&q=牛奶&group=2&ingredient=5&ingredient_kind=蔬菜
 
     filter    : active | soon | expired | used | tossed
     q         : 名称 / 条码 / 位置模糊搜索
     group     : all | none | 分组 id
-    ingredient: all | none | 食材 id（侧栏「食材」段点进来时用）
+    ingredient: all | none | 食材 id（侧栏「食材」段点某个食材时用）
+    ingredient_kind: all | none | 食材大类（侧栏「食材」段点大类时用）
     """
     items = service.list_items(
         _cfg(request),
@@ -114,6 +115,7 @@ async def list_items(request: web.Request) -> web.Response:
         keyword=request.query.get("q", ""),
         group=request.query.get("group", "all"),
         ingredient=request.query.get("ingredient", "all"),
+        ingredient_kind=request.query.get("ingredient_kind", "all"),
     )
     return web.json_response(items)
 

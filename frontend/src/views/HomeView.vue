@@ -217,14 +217,14 @@ function dueClass(item: Item): string {
       <div>
         <h1 class="title">
           {{
-            store.activeIngredientName
-              ? `食材 · ${store.activeIngredientName}`
+            store.activeIngredientLabel
+              ? `食材 · ${store.activeIngredientLabel}`
               : store.activeGroupName || '保质期'
           }}
         </h1>
         <p class="subtitle">
           {{
-            store.activeIngredientName && store.activeGroupName
+            store.activeIngredientLabel && store.activeGroupName
               ? `${store.activeGroupName} · 共 ${items.length} 件`
               : `共 ${items.length} 件`
           }}
@@ -299,11 +299,13 @@ function dueClass(item: Item): string {
       </div>
       <p class="empty-title">
         {{
-          store.activeIngredientName
-            ? '这个食材没有在库的东西'
-            : store.activeGroupName
-              ? '这个分组还是空的'
-              : '这里还没有东西'
+          store.activeIngredientKindName
+            ? '这一类食材没有在库的东西'
+            : store.activeIngredientName
+              ? '这个食材没有在库的东西'
+              : store.activeGroupName
+                ? '这个分组还是空的'
+                : '这里还没有东西'
         }}
       </p>
       <p class="empty-hint">
