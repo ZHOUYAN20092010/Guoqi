@@ -1,5 +1,5 @@
 name: 保质期管家
-version: "0.1.13"
+version: "0.1.14"
 slug: expiry_keeper_v2
 description: 食物与物品保质期管理（Vue 3 PWA + aiohttp + SQLite）
 arch:

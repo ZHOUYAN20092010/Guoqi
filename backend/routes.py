@@ -346,7 +346,13 @@ async def adjust_stock(request: web.Request) -> web.Response:
     """
     POST /api/skus/{id}/stock —— 入库 / 出库。
 
-    请求体：{"delta": 1 | -1, "qty": 1, "expire_on": "2026-12-31", "reason": "used"}
+    请求体（delta=1 入库）：
+        {"delta": 1, "qty": 1,
+         "added_on": "2026-12-01",     -- 购买日期，不传为今天
+         "expire_on": "2026-12-31",    -- 到期日，不传按 购买日 + 保质期
+         "produced_on": "2026-10-01"}  -- 生产日期，选填
+    请求体（delta=-1 出库）：
+        {"delta": -1, "qty": 1, "reason": "used" | "tossed"}
     """
     result = service.adjust_stock(_cfg(request), _sku_id(request), await _json(request))
     _queue_push(request)
@@ -454,6 +460,32 @@ def _ingredient_id(request: web.Request) -> int:
         return int(request.match_info["ingredient_id"])
     except (KeyError, ValueError) as exc:
         raise ApiError(400, "ingredient_id 必须是整数") from exc
+
+
+async def get_ui_config(request: web.Request) -> web.Response:
+    """GET /api/config —— 前端只读配置：{soon_days}，进度条按同一临期口径显示。"""
+    return web.json_response(service.ui_config(_cfg(request)))
+
+
+async def list_ingredient_batches(request: web.Request) -> web.Response:
+    """GET /api/ingredients/{id}/batches —— {ingredient, batches, stock}，批次按先到期先出。"""
+    return web.json_response(
+        service.list_ingredient_batches(_cfg(request), _ingredient_id(request))
+    )
+
+
+async def add_ingredient_batch(request: web.Request) -> web.Response:
+    """POST /api/ingredients/{id}/batches —— 记一次购买批次。
+
+    请求体：{added_on: 购买日(默认今天), expire_on, produced_on, qty, unit, location, note}
+    到期日不填就是「未标到期」；保质期按包装自己填，不从食材名猜。
+    """
+    return web.json_response(
+        service.add_ingredient_batch(
+            _cfg(request), _ingredient_id(request), await _json(request)
+        ),
+        status=201,
+    )
 
 
 async def list_ingredients(request: web.Request) -> web.Response:
@@ -581,6 +613,7 @@ def register(app: web.Application) -> None:
 
     router.add_get("/api/stats", get_stats)
     router.add_get("/api/stats/report", get_report)
+    router.add_get("/api/config", get_ui_config)
     router.add_get("/api/groups", list_groups)
     router.add_post("/api/groups", create_group)
     router.add_patch("/api/groups/{group_id}", update_group)
@@ -618,6 +651,8 @@ def register(app: web.Application) -> None:
     router.add_get("/api/ingredients", list_ingredients)
     router.add_post("/api/ingredients", create_ingredient)
     router.add_post("/api/ingredients/auto-assign", auto_assign_ingredients)
+    router.add_get("/api/ingredients/{ingredient_id}/batches", list_ingredient_batches)
+    router.add_post("/api/ingredients/{ingredient_id}/batches", add_ingredient_batch)
     router.add_patch("/api/ingredients/{ingredient_id}", update_ingredient)
     router.add_delete("/api/ingredients/{ingredient_id}", delete_ingredient)
 

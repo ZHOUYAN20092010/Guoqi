@@ -3451,17 +3451,53 @@ a {
   height: 40px;
 }
 
+/* 批次区：先给「最近到期」那批一条进度条，再列全部批次。
+   进度条只画一批——几批取平均没有任何含义，用户要决定的是先吃哪一包。 */
+.batch-summary {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--fill);
+}
+
+.batch-summary-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.batch-summary-label {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+
+.batch-summary-date {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-summary-hint {
+  margin: 8px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-3);
+  text-wrap: pretty;
+}
+
 .batch-list {
-  margin-top: 12px;
+  margin-top: 8px;
   border-top: 0.5px solid var(--separator);
 }
 
 .batch {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 12px;
   padding: 9px 2px;
-  font-size: 0.8438rem;
   border-bottom: 0.5px solid var(--separator);
 }
 
@@ -3469,20 +3505,76 @@ a {
   border-bottom: none;
 }
 
-.batch-date {
-  flex: 0 0 auto;
+/* 最早到期那批：左侧一条竖色带，列表一长也能一眼找到 */
+.batch.is-soonest {
+  position: relative;
+  padding-left: 10px;
+}
+
+.batch.is-soonest::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.batch-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.batch-expire {
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 
-.batch-qty {
-  flex: 1;
+.batch-sub {
+  font-size: 0.75rem;
+  line-height: 1.45;
   color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
 }
 
 .batch-left {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
   white-space: nowrap;
-  color: var(--text-2);
 }
+
+.batch-left.tone-red {
+  color: var(--red-text);
+}
+
+.batch-left.tone-orange {
+  color: var(--orange-text);
+}
+
+.batch-left.tone-green {
+  color: var(--green-text);
+}
+
+.batch-left.tone-muted {
+  color: var(--text-3);
+}
+
+.batch-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.6875rem;
+}
+
 
 .badge-muted {
   color: var(--text-3);
@@ -4223,6 +4315,35 @@ button.head-link {
   font-weight: 600;
 }
 
+/* 食材行的批次入口：放在「编辑词表」那一行下面，独立成一行。
+   不要塞进 .brand-head 里——那是按钮，嵌套按钮是非法 HTML，点击还会冒泡。 */
+.ing-batch-actions {
+  display: flex;
+  gap: 8px;
+  padding: 0 14px 10px;
+}
+
+.ing-batch-btn {
+  height: 34px;
+  padding: 0 12px;
+  font-size: 0.8125rem;
+}
+
+.ing-batch-panel {
+  padding: 0 14px 12px;
+}
+
+.ing-batch-total {
+  margin: 0 0 8px;
+  font-size: 0.75rem;
+  color: var(--text-3);
+}
+
+/* 展开批次时上面那行按钮不再显得悬空 */
+.brand-item.is-batch-open .ing-batch-actions {
+  padding-bottom: 6px;
+}
+
 @media (max-width: 520px) {
   /* 名称独占一行，别名和大类第二行——手机上三个框横排会挤成一条缝 */
   .ing-create-name {
@@ -4403,6 +4524,107 @@ body.create-open {
   }
 }
 
+/* ============================================================
+   记一次购买（商品页的批次弹层）
+
+   类名统一 buy- 前缀：.sheet / .sheet-mask 已经被打印标签网格和旧弹层占用，
+   复用会在桌面端塌成两列（README 里记过这个事故）。
+   ============================================================ */
+
+body.buy-open {
+  overflow: hidden;
+}
+
+.buy-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  /* 手机端贴底：底部不留缝，否则卡片悬空、看着像多了一条空白 */
+  padding: 12px 12px 0;
+  background: rgba(0, 0, 0, 0.32);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+
+.buy-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 420px;
+  padding: 18px 16px calc(10px + env(safe-area-inset-bottom));
+  border-radius: 22px 22px 0 0;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+
+.buy-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.buy-desc {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--text-2);
+  text-wrap: pretty;
+}
+
+/* 到期日和数量并排：两个字段都不长，竖着排会让弹层高出一截 */
+.buy-row {
+  display: flex;
+  gap: 10px;
+}
+
+.buy-row .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.buy-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-3);
+  text-wrap: pretty;
+}
+
+.buy-error {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--red-text);
+}
+
+.buy-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.buy-actions .btn {
+  flex: 1;
+}
+
+/* 桌面端居中：贴底会像手机抽屉，且离鼠标太远 */
+@media (min-width: 640px) {
+  .buy-mask {
+    align-items: center;
+    padding: 12px;
+  }
+
+  .buy-sheet {
+    padding-bottom: 16px;
+    border-radius: 22px;
+  }
+}
+
 /* + 现在是 <button>，浏览器默认的边框和 padding 要抹掉，否则圆里会多一圈 */
 button.fab {
   border: 0;
@@ -4414,4 +4636,20 @@ button.fab {
 /* 从「食材录入」进来时把新建条亮一下，告诉用户「就在这儿填」 */
 .ing-create.is-focus {
   box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* 窄屏批次行：临期那批左侧已有蓝色竖条，右侧的「临期」小标签就是冗余的，
+   而它一挤就会把「过期 N 天」顶出屏幕。手机上收掉标签、字号降一档。 */
+@media (max-width: 520px) {
+  .batch {
+    gap: 8px;
+  }
+
+  .batch-tag {
+    display: none;
+  }
+
+  .batch-left {
+    font-size: 0.75rem;
+  }
 }

@@ -97,6 +97,17 @@ export function daysLeft(expireOn: string): number | null {
   return Math.round((target.getTime() - today.getTime()) / 86_400_000)
 }
 
+/**
+ * 是否值得画进度条：临期窗口内或已过期。
+ *
+ * 和后端 list_items 的 soon/expired 口径对齐：days <= soon_days（含负数）。
+ * 单独抽出来是因为商品页、食材页都要用它，各自写 `< 3` 迟早会分叉。
+ */
+export function isSoonExpire(expireOn: string, soonDays: number): boolean {
+  const days = daysLeft(expireOn)
+  return days !== null && days <= soonDays
+}
+
 /** 进度条的量：已过百分比 + 距到期天数 + 保质期总天数 + 颜色档位 */
 export interface ExpireProgress {
   /** 0~100，起点到今天的比例；过期固定 100 */

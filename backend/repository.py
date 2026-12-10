@@ -498,6 +498,25 @@ def sku_batches(conn: sqlite3.Connection, sku_id: int) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def ingredient_batches(conn: sqlite3.Connection, ingredient_id: int) -> list[dict[str, Any]]:
+    """
+    该食材的在库批次，排序口径和 sku_batches 一致：先到期先出，没日期的沉底。
+
+    这里按 ingredient_id 查，不按 sku_id：食材页记的批次 sku_id=0，
+    商品档案入库的批次 sku_id>0，但两者都挂了同一个食材，应当一起出现，
+    否则「鸡蛋」在食材页会漏掉那些从「鸡蛋」商品入库的批次。
+    """
+    rows = conn.execute(
+        "SELECT items.*, COALESCE((SELECT skus.name FROM skus"
+        " WHERE skus.id = items.sku_id), '') AS sku_name"
+        " FROM items WHERE items.ingredient_id = ? AND items.status = 'active'"
+        " ORDER BY CASE WHEN items.expire_on = '' THEN 1 ELSE 0 END,"
+        " items.expire_on ASC, items.id ASC",
+        (ingredient_id,),
+    )
+    return [dict(row) for row in rows]
+
+
 def set_item_qty(
     conn: sqlite3.Connection, item_id: int, qty: float, status: str, updated_at: str
 ) -> None:

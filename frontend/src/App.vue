@@ -50,6 +50,7 @@ watch(
 
 // 分组 / 标签 / 品牌 / 食材 / 分类位置都是全局数据（侧栏 + 表单下拉都读它），在外壳里拉一次
 onMounted(() => {
+  void store.fetchConfig()
   void store.fetchGroups()
   void store.fetchTags()
   void store.fetchBrands()

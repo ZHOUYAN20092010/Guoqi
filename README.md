@@ -98,10 +98,10 @@ backend/.venv/Scripts/python.exe scripts/seed_demo.py --reset   # 先撤再灌
 | `views/ItemEditView.vue` | **商品录入 / 编辑页**（同一组件，靠路径有无 `id` 区分）；到期支持「只填到期日 / 生产日→到期日」两种填法，只填到期日时可改**添加日期**当进度起点，含进度预览、扫码回填、分组/食材选择、删除 | 改表单字段、改校验、改保存逻辑 |
 | `views/ScanView.vue` | 扫码页：扫**自建商品码** → 查商品 → 入库 +1 / 出库 −1；无摄像头时有手动输入兜底 | 改扫码后的操作 |
 | `views/SkuListView.vue` | 商品库列表：主图、商品码、在库数量、到期提示、标签 chips、到期进度条，可搜索，URL 的 `?tag=` / `?brand=` 是筛选真源；「选择」进入多选，可批量加/移除标签 | 改商品列表展示、改批量操作 |
-| `views/SkuEditView.vue` | **商品档案**（新建/编辑同一组件）：资料表单、主图上传、品牌选择、标签编辑、二维码、库存加减、批次列表、删除 | 改商品字段、改库存交互 |
+| `views/SkuEditView.vue` | **商品档案**（新建/编辑同一组件）：资料表单、主图上传、品牌选择、标签编辑、二维码、库存加减、批次列表、删除；「记录购买」按批填购买日/到期日/生产日/数量，到期日留空时按**购买日+保质期**推算；进度条只给最早到期的临期/过期批次画 | 改商品字段、改库存交互 |
 | `views/BrandsView.vue` | **品牌管理页**：按品牌分类分组，就地改名 / 换分类 / 删除 / 看该品牌商品；顶部一行新建 | 改品牌整理方式 |
 | `views/OptionsView.vue` | **分类与位置管理页**：两段列表，新建 / 改名 / 删除候选；显示每项被多少条记录引用，有引用就不能删 | 改下拉候选的来源 |
-| `views/IngredientsView.vue` | **食材管理页**：顶部一行新建（名称 / 别名 / 大类），`?new=1` 时自动聚焦名称框并亮一下新建条（首页「食材录入」就落到这），按大类分组的列表，就地改名/改大类/改别名，删除（被引用时 409），以及「还有 N 件在库没挂食材 → 试算一下」的自动归类弹层 | 改食材词表、名称规则、自动归类 |
+| `views/IngredientsView.vue` | **食材管理页**：顶部一行新建（名称 / 别名 / 大类），`?new=1` 时自动聚焦名称框并亮一下新建条（首页「食材录入」就落到这），按大类分组的列表，就地改名/改大类/改别名，删除（被引用时 409），「还有 N 件在库没挂食材 → 试算一下」的自动归类弹层；每行「批次 / 记一批」按食材记多次购买，列出商品档案入库 + 手记的全部在库批次（含购买日期），只给临期批次画进度条 | 改食材词表、名称规则、自动归类、按食材记批次 |
 | `views/PrintView.vue` | **标签打印页**：勾选商品 → A4 网格排二维码，`window.print()` 走原生打印 | 改贴纸排版、改每页行列 |
 | `views/StatsView.vue` | 统计页：KPI 图标卡、出库趋势、出库分布（分组/品类环形图）、排行、库存构成 | 加图表 |
 | `views/SettingsView.vue` | 导入导出（含商品档案、品牌、标签与食材字典）、商品库 / 品牌管理 / 食材管理入口 | 加设置项 |
@@ -174,7 +174,9 @@ routes.create_item()
 
 **码的规则**：默认自动生成 `GQ-XXXX`（4 位，字符集去掉 `0/O/1/I/L`，口头念、手抄都不会错），也可以自己指定成 `MILK-01` 这种好记的。长度 2~16，只允许字母、数字、短横线，全局唯一。
 
-**入库（+1）**：按商品档案新建一条 `items`，`expire_on = 今天 + shelf_life_days`（档案里填 0 就不算，留空）。请求里带了 `expire_on` 就以请求为准（包装上印的日期更准）。
+**入库（+1）**：按商品档案新建一条 `items`，`expire_on = 购买日 + shelf_life_days`（档案里填 0 就不算，留空）。请求里带了 `expire_on` 就以请求为准（包装上印的日期更准）。**购买日来自 `added_on`，不传才是今天**——补录上周买的牛奶，到期日必须跟着购买日走，不能凭空多活一周。「记录购买」弹层里购买日、到期日、生产日是这一批各自的，不写回商品档案；同一商品隔几天再买就是新的一条批次。
+
+**进度条只画临期那批**：多批取平均没有意义，用户要决定的是「先吃哪一包」。商品档案页和食材管理页都只给**最早到期的临期/已过期批次**画一条进度条，门槛取 `/api/config` 的 `soon_days`（默认 3 天，和清单页的「临期」筛选同一个值）；离到期还远时整块不显示。批次列表仍列全部在库批次，每行都有购买日和到期日。
 
 **出库（−1）**：按**先到期先出**扣——有日期的按日期升序、没日期的沉底，逐条扣数量，扣光的那条改成 `used`（吃掉）或 `tossed`（扔掉）。库存不够直接 400，不会静默扣成负数。
 
@@ -452,11 +454,14 @@ routes.create_item()
 | POST | `/api/options` | 新建候选 `{kind: 'category'\|'location', name}`；重名返回已有的那条 |
 | PATCH | `/api/options/{id}` | 改名。**会连带 UPDATE items / skus 上同名文本**，返回 `changed` = 一起改掉的记录数 |
 | DELETE | `/api/options/{id}` | 删候选；还有记录在用时 409，不会把记录上的分类抹掉 |
+| GET | `/api/config` | 前端只读配置 `{soon_days}`；进度条是否显示、清单页「临期」筛选共用这个门槛，配置在加载项 options 里改 |
 | GET | `/api/ingredients` | 食材字典：`{ingredients: [{id,name,kind,aliases,unit,sort,item_count,sku_count}], kinds, untagged}`；`item_count` 是在库批次数、`sku_count` 是商品档案数；按 `INGREDIENT_KINDS` 固定顺序分组，不按拼音/字节 |
 | POST | `/api/ingredients` | 新建 `{name, kind, aliases, unit}`；名字过 `INGREDIENT_NAME_RE`（中文/字母/数字，≤8 字），大类必须在内置 10 类里；重名不报错，返回已有那条并带 `created: false` |
 | PATCH | `/api/ingredients/{id}` | 改名 / 改大类 / 改别名；改名的唯一性同样校验 |
 | DELETE | `/api/ingredients/{id}` | **有引用直接 409**（返回被多少条 items/skus 引用），不做解绑 |
 | POST | `/api/ingredients/auto-assign` | 自动归类：`{apply: false}` 只试算返回建议列表，`{apply: true}` 落库；只填 `ingredient_id = 0` 的记录，`ambiguous` 的跳过 |
+| GET | `/api/ingredients/{id}/batches` | 该食材的在库批次 `{ingredient, batches, stock}`；**商品档案入库的和食材页手记的都算**（都按 `ingredient_id` 查），带 `sku_name` 标来源，先到期先出 |
+| POST | `/api/ingredients/{id}/batches` | 记一次购买 `{added_on, expire_on, produced_on, qty, unit, location, note}`；建 `sku_id=0` 的批次，不造商品档案；购买日默认今天，到期日留空就是「未标到期」 |
 | POST | `/api/media` | **上传主图**：请求体直接是图片字节，`Content-Type` 限 `image/jpeg\|png\|webp`，≤5MB；返回 `{path, bytes}`，path 写进 `skus.image` |
 | DELETE | `/api/media/{name}` | 删图（换图 / 删商品时由后端自动调用，前端一般不用管） |
 | GET | `/api/lookup?barcode=` | 先查本地历史（旧流程保留，新界面不再依赖） |

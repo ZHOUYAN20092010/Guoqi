@@ -46,6 +46,10 @@ export const useItemsStore = defineStore('items', () => {
   let brandsInflight: Promise<void> | null = null
   let optionsInflight: Promise<void> | null = null
   let ingredientsInflight: Promise<void> | null = null
+  let configInflight: Promise<void> | null = null
+
+  /** 临期天数：进度条只在「剩 ≤ 这个数或已过期」时才画，口径同清单的临期筛选 */
+  const soonDays = ref(3)
 
   const groups = ref<Group[]>([])
   const ungrouped = ref(0)
@@ -278,6 +282,24 @@ export const useItemsStore = defineStore('items', () => {
   const categories = ref<OptionItem[]>([])
   const locations = ref<OptionItem[]>([])
 
+  function fetchConfig(): Promise<void> {
+    if (configInflight) return configInflight
+    const task = (async () => {
+      try {
+        const data = await api.get<{ soon_days: number }>('/api/config')
+        if (Number.isInteger(data.soon_days) && data.soon_days >= 0) {
+          soonDays.value = data.soon_days
+        }
+      } catch {
+        /* 静默：拉不到就用默认 3 天，页面不会因为配置接口挂掉而白屏 */
+      }
+    })()
+    configInflight = task.finally(() => {
+      configInflight = null
+    })
+    return configInflight
+  }
+
   function fetchOptions(): Promise<void> {
     if (optionsInflight) return optionsInflight
     const task = (async () => {
@@ -478,6 +500,8 @@ export const useItemsStore = defineStore('items', () => {
     stockedIngredients,
     ingredientGroups,
     untaggedCount,
+    soonDays,
+    fetchConfig,
     fetchItems,
     fetchGroups,
     fetchTags,

@@ -13,17 +13,24 @@
              src 带了 updated_at 做版本号，改了码才不会看到旧图。
 -->
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
 import { assetUrl } from '@/utils/base'
-import { brandCategoryOptions, dateStr, daysLeft, unitOptions } from '@/data/options'
+import {
+  brandCategoryOptions,
+  dateStr,
+  daysLeft,
+  isSoonExpire,
+  unitOptions,
+} from '@/data/options'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useItemsStore } from '@/stores/items'
 import type { Brand, Sku, StockResult, UploadResult } from '@/types'
 
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import ExpireBar from '@/components/ExpireBar.vue'
 import OptionPicker from '@/components/OptionPicker.vue'
 
 const route = useRoute()
@@ -92,6 +99,123 @@ const flash = ref('')
 const copied = ref(false)
 /** 删除确认弹层。不用 window.confirm：预览面板 / iframe 里可能被拦掉 */
 const pendingDelete = ref(false)
+
+// ---------------------------------------------------------------------------
+// 购买批次
+// ---------------------------------------------------------------------------
+//
+// 同一件东西隔段时间就会再买一次，每买一次都是一条独立批次（后端 items），
+// 各有自己的购买日和到期日。这里只做三件事：记一次购买、把每批的日期列清楚、
+// 给「最近要过期的那批」画进度条。
+//
+// 为什么进度条只画一批：几批的平均进度没有任何含义——用户真正要决定的是
+// 「先吃哪一包」，所以只看最早到期的那批（和商品库卡片同口径）。
+// 只有「快到期」才画：都还远着的时候画满屏进度条反而制造焦虑，
+// 门槛跟清单页的临期筛选共用 store.soonDays（加载项配置里可调）。
+
+/** 在库批次里最早到期的临期/过期批次；没有临期批次就不画进度条 */
+const soonest = computed(() => {
+  const limit = store.soonDays
+  return (
+    sku.value?.items?.find(
+      (batch) =>
+        !!batch.expire_on && isSoonExpire(batch.expire_on, limit),
+    ) ?? null
+  )
+})
+
+/** 2026-12-15 → 12-15，批次行上省宽度，手机上也不折行 */
+function fmtMD(iso: string): string {
+  return iso ? `${iso.slice(5, 7)}-${iso.slice(8, 10)}` : ''
+}
+
+/** 剩余天数的颜色档，和清单上的徽章同口径 */
+function leftTone(expireOn: string): string {
+  const days = daysLeft(expireOn)
+  if (days === null) return 'muted'
+  if (days < 0) return 'red'
+  if (days <= 3) return 'orange'
+  return 'green'
+}
+
+/** 记一次购买：购买日、到期日、数量都是这一批的，不是商品档案的 */
+const buyOpen = ref(false)
+const buyBusy = ref(false)
+/** 弹层内的报错单独放：页面级 error 会被遮罩盖住，用户看不到 */
+const buyError = ref('')
+const buyForm = reactive({
+  added_on: dateStr(0),
+  expire_on: '',
+  produced_on: '',
+  qty: 1,
+})
+
+function openBuy() {
+  if (!sku.value) return
+  const days = sku.value.shelf_life_days
+  buyForm.added_on = dateStr(0)
+  // 到期日先按档案的保质期填上，用户照着包装改；0 表示档案没设保质期
+  buyForm.expire_on = days > 0 ? dateStr(days) : ''
+  buyForm.produced_on = ''
+  buyForm.qty = 1
+  buyError.value = ''
+  buyOpen.value = true
+  document.body.classList.add('buy-open')
+}
+
+function closeBuy() {
+  buyOpen.value = false
+  document.body.classList.remove('buy-open')
+}
+
+/** Esc 关弹层：桌面端顺手能用 */
+function onBuyKey(event: KeyboardEvent) {
+  if (event.key === 'Escape' && buyOpen.value) closeBuy()
+}
+
+onMounted(() => document.addEventListener('keydown', onBuyKey))
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onBuyKey)
+  document.body.classList.remove('buy-open')
+})
+
+async function submitBuy() {
+  const current = sku.value
+  if (!current || buyBusy.value) return
+
+  const qty = Number(buyForm.qty)
+  if (!Number.isFinite(qty) || qty <= 0) {
+    buyError.value = '数量要大于 0'
+    return
+  }
+  if (buyForm.produced_on && buyForm.expire_on && buyForm.produced_on > buyForm.expire_on) {
+    buyError.value = '生产日期不能晚于到期日'
+    return
+  }
+
+  buyBusy.value = true
+  buyError.value = ''
+  try {
+    await api.post<StockResult>(`/api/skus/${current.id}/stock`, {
+      delta: 1,
+      qty,
+      added_on: buyForm.added_on,
+      expire_on: buyForm.expire_on,
+      produced_on: buyForm.produced_on,
+    })
+    // 和 adjust() 一样只回读整份商品：表单里可能还有没保存的档案改动
+    const fresh = await api.get<Sku>(`/api/skus/${current.id}`)
+    sku.value = fresh
+    closeBuy()
+    flash.value = `已记下 ${fmtQty(qty)} ${fresh.unit}`
+    setTimeout(() => (flash.value = ''), 1800)
+  } catch (e) {
+    buyError.value = e instanceof Error ? e.message : '记录失败'
+  } finally {
+    buyBusy.value = false
+  }
+}
+
 
 /**
  * 未保存保护：改档案也要填不少字段，误触返回不该白改。
@@ -523,8 +647,8 @@ function goBack() {
               {{ fmtQty(sku.stock) }}<span class="stock-unit">{{ sku.unit }}</span>
             </p>
             <div class="stock-btns">
-              <button class="btn btn-primary" type="button" :disabled="busy" @click="adjust(1)">
-                +1
+              <button class="btn btn-primary" type="button" :disabled="busy" @click="openBuy">
+                记录购买
               </button>
               <button class="btn" type="button" :disabled="busy || sku.stock <= 0" @click="adjust(-1)">
                 −1
@@ -532,14 +656,51 @@ function goBack() {
             </div>
           </div>
 
+          <!-- 只给最早到期的临期批次画进度条：几批混成一条平均值没有意义，
+               离到期还远时画条也没用。门槛用设置里的临期天数。 -->
+          <div v-if="soonest" class="batch-summary">
+            <div class="batch-summary-row">
+              <span class="batch-summary-label">临期批次</span>
+              <span class="batch-summary-date">{{ fmtMD(soonest.expire_on) }}</span>
+            </div>
+            <ExpireBar
+              :start="soonest.produced_on || soonest.added_on"
+              :expire="soonest.expire_on"
+            />
+            <p class="batch-summary-hint">
+              {{
+                soonest.added_on
+                  ? `${fmtMD(soonest.added_on)} 买的 ${fmtQty(soonest.qty)} ${soonest.unit}`
+                  : `这批 ${fmtQty(soonest.qty)} ${soonest.unit}`
+              }}<template v-if="soonest.produced_on"> · 生产 {{ fmtMD(soonest.produced_on) }}</template>
+              · 共存 {{ sku.items?.length ?? 0 }} 批
+            </p>
+          </div>
+
           <div v-if="sku.items && sku.items.length" class="batch-list">
-            <div v-for="batch in sku.items" :key="batch.id" class="batch">
-              <span class="batch-date">{{ batch.expire_on || '未标日期' }}</span>
-              <span class="batch-qty">{{ fmtQty(batch.qty) }} {{ batch.unit }}</span>
-              <span class="batch-left">{{ batchText(batch.expire_on) }}</span>
+            <div
+              v-for="batch in sku.items"
+              :key="batch.id"
+              class="batch"
+              :class="{ 'is-soonest': soonest && batch.id === soonest.id }"
+            >
+              <span class="batch-main">
+                <span class="batch-expire">
+                  {{ batch.expire_on ? `${fmtMD(batch.expire_on)} 到期` : '未标到期' }}
+                </span>
+                <span class="batch-sub">
+                  {{ batch.added_on ? `${fmtMD(batch.added_on)} 买` : '没记购买日' }}
+                  · {{ fmtQty(batch.qty) }} {{ batch.unit }}
+                  <template v-if="batch.produced_on"> · 生产 {{ fmtMD(batch.produced_on) }}</template>
+                </span>
+              </span>
+              <span class="batch-left" :class="`tone-${leftTone(batch.expire_on)}`">
+                <span v-if="soonest && batch.id === soonest.id" class="batch-tag">临期</span>
+                {{ batchText(batch.expire_on) }}
+              </span>
             </div>
           </div>
-          <p v-else class="field-hint">当前没有在库批次，点 +1 入库一条</p>
+          <p v-else class="field-hint">当前没有在库批次，点「记录购买」加第一批</p>
         </div>
       </section>
 
@@ -792,6 +953,53 @@ function goBack() {
         {{ saving ? '保存中…' : '保存' }}
       </button>
     </div>
+
+    <!-- 记一次购买：日期属于「这一批」，不是商品档案的。
+         类名用 buy- 前缀，别复用 .sheet（打印标签网格占用了它，会塌成两列）。 -->
+    <Teleport to="body">
+      <div v-if="buyOpen" class="buy-mask" role="presentation" @click.self="closeBuy">
+        <div class="buy-sheet" role="dialog" aria-modal="true" aria-labelledby="buy-title">
+          <p id="buy-title" class="buy-title">记一次购买</p>
+          <p class="buy-desc">
+            每买一次就记一批。同一样东西买过几回就有几条，日期各算各的。
+          </p>
+
+          <label class="field">
+            <span class="field-label">购买日期</span>
+            <input v-model="buyForm.added_on" type="date" />
+          </label>
+
+          <div class="buy-row">
+            <label class="field">
+              <span class="field-label">到期日</span>
+              <input v-model="buyForm.expire_on" type="date" />
+            </label>
+            <label class="field">
+              <span class="field-label">数量</span>
+              <input v-model.number="buyForm.qty" type="number" min="0.01" step="1" />
+            </label>
+          </div>
+
+          <label class="field">
+            <span class="field-label">生产日期（选填）</span>
+            <input v-model="buyForm.produced_on" type="date" />
+          </label>
+
+          <p class="buy-hint">
+            到期日不填就显示「未标到期」；填了生产日期，进度条按真实保质期算，否则从购买日起算。
+          </p>
+
+          <p v-if="buyError" class="buy-error">{{ buyError }}</p>
+
+          <div class="buy-actions">
+            <button class="btn" type="button" :disabled="buyBusy" @click="closeBuy">取消</button>
+            <button class="btn btn-primary" type="button" :disabled="buyBusy" @click="submitBuy">
+              {{ buyBusy ? '记录中…' : '记下这一批' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
 
     <!-- 离开确认：档案改到一半点返回 / 取消时拦一下 -->
     <ConfirmDialog

@@ -1402,6 +1402,14 @@ def _ingredient_kind(raw: Any) -> str:
     return kind
 
 
+def ui_config(cfg: Any) -> dict[str, Any]:
+    """
+    前端只读配置。目前只有临期天数：进度条要不要画，必须跟清单页
+    「临期」筛选同一个口径，不能让两个页面各自写死 3 天。
+    """
+    return {"soon_days": int(cfg.soon_days)}
+
+
 def list_ingredients(cfg: Any) -> dict[str, Any]:
     """
     食材表 + 每项的引用数。
@@ -1493,6 +1501,84 @@ def update_ingredient(cfg: Any, ingredient_id: int, payload: Any) -> dict[str, A
         updated = repository.get_ingredient(conn, ingredient_id)
     assert updated is not None
     return updated
+
+
+def _read_date_field(raw: Any, label: str) -> str:
+    """批次表单里的日期字段：空串放行，非法值 400。"""
+    text = str(raw or "").strip()
+    if text:
+        try:
+            date.fromisoformat(text)
+        except ValueError as exc:
+            raise ApiError(400, f"{label} 必须是 YYYY-MM-DD") from exc
+    return text
+
+
+def list_ingredient_batches(cfg: Any, ingredient_id: int) -> dict[str, Any]:
+    """食材的在库批次：列表按 FEFO 排好，前端只做展示，不再自己排序。"""
+    with db.connect(cfg.db_path) as conn:
+        ingredient = repository.get_ingredient(conn, ingredient_id)
+        if ingredient is None:
+            raise ApiError(404, "食材不存在")
+        batches = repository.ingredient_batches(conn, ingredient_id)
+    stock = sum(float(batch["qty"]) for batch in batches)
+    return {"ingredient": ingredient, "batches": batches, "stock": stock}
+
+
+def add_ingredient_batch(cfg: Any, ingredient_id: int, payload: Any) -> dict[str, Any]:
+    """
+    给食材记一次购买批次，不挂商品档案（sku_id=0）。
+
+    为什么单独做接口，而不是复用 /api/skus/{id}/stock：
+    食材页记的是「买了 2 斤白菜」，没有商品码、没有商品档案、也不一定有包装上的
+    生产日期。硬造一个商品档案出来会污染商品库，还会让侧栏计数翻倍。
+    """
+    if not isinstance(payload, dict):
+        raise ApiError(400, "请求体必须是 JSON 对象")
+
+    try:
+        qty = float(payload.get("qty", 1))
+    except (TypeError, ValueError) as exc:
+        raise ApiError(400, "qty 必须是数字") from exc
+    if qty <= 0 or qty > MAX_QTY:
+        raise ApiError(400, f"qty 需在 0 到 {MAX_QTY:g} 之间")
+
+    added_on = _read_date_field(payload.get("added_on"), "购买日期") or today_str()
+    expire_on = _read_date_field(payload.get("expire_on"), "到期日")
+    produced_on = _read_date_field(payload.get("produced_on"), "生产日期")
+    if produced_on and expire_on and produced_on > expire_on:
+        raise ApiError(400, "生产日期不能晚于到期日")
+
+    stamp = now_str()
+    with db.connect(cfg.db_path) as conn:
+        ingredient = repository.get_ingredient(conn, ingredient_id)
+        if ingredient is None:
+            raise ApiError(404, "食材不存在")
+        unit = str(payload.get("unit") or ingredient["unit"] or "件")[:8]
+        row = {
+            "name": str(ingredient["name"]),
+            "barcode": "",
+            "sku_id": 0,
+            "category": "",
+            "ingredient_id": ingredient_id,
+            "qty": qty,
+            "unit": unit,
+            "location": str(payload.get("location") or "")[:40],
+            "group_id": 0,
+            "expire_on": expire_on,
+            "produced_on": produced_on,
+            "added_on": added_on,
+            "note": str(payload.get("note") or "")[:200],
+            "status": "active",
+            "created_at": stamp,
+            "updated_at": stamp,
+        }
+        item_id = repository.insert_item(conn, row)
+        created = repository.get_item(conn, item_id)
+        if created is not None:
+            _record(conn, created, qty, "in", stamp)
+
+    return {**row, "id": item_id}
 
 
 def delete_ingredient(cfg: Any, ingredient_id: int) -> dict[str, Any]:
@@ -1781,8 +1867,10 @@ def adjust_stock(cfg: Any, sku_id: int, payload: Any) -> dict[str, Any]:
     """
     库存 +1 或 -1（也支持一次加减多件）。
 
-    delta = 1  入库：按商品档案新建一条批次，到期日 = 今天 + 档案里的保质期天数
-                     （要是请求里带了 expire_on，就以请求为准，比如包装上印的日期）
+    delta = 1  入库：按商品档案新建一条批次。到期日 = 购买日 + 档案里的保质期天数
+                     （请求里带了 expire_on 就以请求为准，比如包装上印的日期）
+                     added_on 是购买日期，不传为今天；produced_on 选填，
+                     填了进度条按真实保质期算。每次购买都是一条独立批次。
     delta = -1 出库：先到期先出，逐条扣数量；扣光的那条改成 used / tossed
                      库存不够直接 400，不静默扣成负数
 
@@ -1816,6 +1904,24 @@ def adjust_stock(cfg: Any, sku_id: int, payload: Any) -> dict[str, Any]:
         except ValueError as exc:
             raise ApiError(400, "expire_on 必须是 YYYY-MM-DD") from exc
 
+    # 购买日期：同一样东西会分几次买，每批各自的买入日要能单独记。
+    # 不传就按今天算（扫码 +1 的路径永远不带它）。
+    added_on = str(payload.get("added_on") or "").strip()
+    if added_on:
+        try:
+            date.fromisoformat(added_on)
+        except ValueError as exc:
+            raise ApiError(400, "added_on 必须是 YYYY-MM-DD") from exc
+
+    produced_on = str(payload.get("produced_on") or "").strip()
+    if produced_on:
+        try:
+            date.fromisoformat(produced_on)
+        except ValueError as exc:
+            raise ApiError(400, "produced_on 必须是 YYYY-MM-DD") from exc
+        if expire_on and produced_on > expire_on:
+            raise ApiError(400, "生产日期不能晚于到期日")
+
     stamp = now_str()
     with db.connect(cfg.db_path) as conn:
         sku = repository.get_sku(conn, sku_id)
@@ -1823,11 +1929,11 @@ def adjust_stock(cfg: Any, sku_id: int, payload: Any) -> dict[str, Any]:
             raise ApiError(404, "商品不存在")
 
         if delta == 1:
+            # 保质期是从**买的那天**往后算，不是从今天。补录上周买的东西，
+            # 到期日必须跟着购买日走，否则记账当天它就凭空多活了一周。
             if not expire_on and sku["shelf_life_days"] > 0:
-                expire_on = (
-                    date.fromisoformat(today_str())
-                    + timedelta(days=int(sku["shelf_life_days"]))
-                ).isoformat()
+                base_day = date.fromisoformat(added_on) if added_on else date.fromisoformat(today_str())
+                expire_on = (base_day + timedelta(days=int(sku["shelf_life_days"]))).isoformat()
             item_id = repository.insert_item(
                 conn,
                 {
@@ -1841,12 +1947,11 @@ def adjust_stock(cfg: Any, sku_id: int, payload: Any) -> dict[str, Any]:
                     "location": sku["location"],
                     "group_id": int(sku["group_id"]),
                     "expire_on": expire_on,
-                    # 扫码入库不给生产日期：用户手里通常只看到到期日，
-                    # 进度条的起点退回 created_at，比瞎填一个更诚实。
-                    "produced_on": "",
-                    # 入库日期就是今天。缺这个字段 INSERT 会直接报「没给 :added_on 绑定值」，
-                    # 上一版加列时漏了这里，扫码 +1 会 500。
-                    "added_on": stamp[:10],
+                    # 生产日期选填：填了进度条按真实保质期算，没填就退回购买日
+                    "produced_on": produced_on,
+                    # 购买日期：不传按今天。缺这个字段 INSERT 会直接报
+                    # 「没给 :added_on 绑定值」，上一版加列时漏了这里，扫码 +1 会 500。
+                    "added_on": added_on or stamp[:10],
                     "note": sku["note"],
                     "status": "active",
                     "created_at": stamp,

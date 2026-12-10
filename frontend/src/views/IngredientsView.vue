@@ -25,12 +25,20 @@
 -->
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
+import { dateStr, daysLeft, isSoonExpire } from '@/data/options'
 import { useItemsStore } from '@/stores/items'
-import type { AutoAssignResult, Ingredient, IngredientsPayload } from '@/types'
+import type {
+  AutoAssignResult,
+  Ingredient,
+  IngredientsPayload,
+  Item,
+} from '@/types'
+
+import ExpireBar from '@/components/ExpireBar.vue'
 
 const store = useItemsStore()
 const route = useRoute()
@@ -63,6 +71,139 @@ const pendingDelete = ref<Ingredient | null>(null)
 /** 自动归类的试算结果。null = 没弹层；dry_run=false 说明已经写进去了 */
 const assignPreview = ref<AutoAssignResult | null>(null)
 
+// ---------------------------------------------------------------------------
+// 购买批次：食材页直接记「买了几次」，不经过商品档案
+// ---------------------------------------------------------------------------
+//
+// 同一食材可能从商品档案入库（sku_id>0），也可能在这里手记（sku_id=0）。
+// 后端按 ingredient_id 把两种都查出来，页面只管展示和提交，不自己拼数据。
+
+/** 后端 ingredient_batches 在 items 行上多带一个 sku_name */
+type IngredientBatch = Item & { sku_name: string }
+interface BatchPayload {
+  ingredient: Ingredient
+  batches: IngredientBatch[]
+  stock: number
+}
+
+/** 当前展开批次的食材 id */
+const batchFor = ref<number | null>(null)
+const batchData = ref<BatchPayload | null>(null)
+const batchLoading = ref(false)
+const batchBusy = ref(false)
+const batchError = ref('')
+
+/** 记一批的弹层；类名沿用 buy- 前缀，避开打印标签占用的 .sheet */
+const buyOpen = ref(false)
+const buyError = ref('')
+const buyForm = reactive({
+  added_on: dateStr(0),
+  expire_on: '',
+  produced_on: '',
+  qty: 1,
+  unit: '件',
+  location: '',
+})
+
+/** 批次列表里最早到期的临期/过期批次；没有就不画进度条 */
+const soonestBatch = computed(
+  () =>
+    batchData.value?.batches.find(
+      (batch) => !!batch.expire_on && isSoonExpire(batch.expire_on, store.soonDays),
+    ) ?? null,
+)
+
+function fmtMD(iso: string): string {
+  return iso ? `${iso.slice(5, 7)}-${iso.slice(8, 10)}` : ''
+}
+
+function batchTone(expireOn: string): string {
+  const days = daysLeft(expireOn)
+  if (days === null) return 'muted'
+  if (days < 0) return 'red'
+  if (days <= 3) return 'orange'
+  return 'green'
+}
+
+async function loadBatches(ingredient: Ingredient) {
+  batchFor.value = ingredient.id
+  batchData.value = null
+  batchError.value = ''
+  batchLoading.value = true
+  try {
+    batchData.value = await api.get<BatchPayload>(
+      `/api/ingredients/${ingredient.id}/batches`,
+    )
+  } catch (e) {
+    batchError.value = msg(e, '批次加载失败')
+  } finally {
+    batchLoading.value = false
+  }
+}
+
+function closeBatches() {
+  batchFor.value = null
+  batchData.value = null
+  batchError.value = ''
+}
+
+function openBuy(ingredient: Ingredient) {
+  buyForm.added_on = dateStr(0)
+  buyForm.expire_on = ''
+  buyForm.produced_on = ''
+  buyForm.qty = 1
+  buyForm.unit = ingredient.unit || '件'
+  buyForm.location = ''
+  buyError.value = ''
+  buyOpen.value = true
+  document.body.classList.add('buy-open')
+}
+
+function closeBuy() {
+  buyOpen.value = false
+  document.body.classList.remove('buy-open')
+}
+
+function onBuyKey(event: KeyboardEvent) {
+  if (event.key === 'Escape' && buyOpen.value) closeBuy()
+}
+
+async function submitBuy() {
+  const ingredientId = batchFor.value
+  if (!ingredientId || batchBusy.value) return
+  const qty = Number(buyForm.qty)
+  if (!Number.isFinite(qty) || qty <= 0) {
+    buyError.value = '数量要大于 0'
+    return
+  }
+  if (buyForm.produced_on && buyForm.expire_on && buyForm.produced_on > buyForm.expire_on) {
+    buyError.value = '生产日期不能晚于到期日'
+    return
+  }
+
+  batchBusy.value = true
+  buyError.value = ''
+  try {
+    await api.post(`/api/ingredients/${ingredientId}/batches`, {
+      added_on: buyForm.added_on,
+      expire_on: buyForm.expire_on,
+      produced_on: buyForm.produced_on,
+      qty,
+      unit: buyForm.unit.trim() || '件',
+      location: buyForm.location.trim(),
+    })
+    closeBuy()
+    // 计数、清单、批次列表一起刷，避免三个地方的数字对不上
+    const target = rows.value.find((item) => item.id === ingredientId)
+    await Promise.all([refresh(), target ? loadBatches(target) : Promise.resolve()])
+    showFlash('已记下这一批')
+  } catch (e) {
+    buyError.value = msg(e, '记录失败')
+  } finally {
+    batchBusy.value = false
+  }
+}
+
 let flashTimer: ReturnType<typeof setTimeout> | undefined
 
 function msg(e: unknown, fallback: string): string {
@@ -75,7 +216,11 @@ function showFlash(text: string) {
   flashTimer = setTimeout(() => (flash.value = ''), 4500)
 }
 
-onBeforeUnmount(() => clearTimeout(flashTimer))
+onBeforeUnmount(() => {
+  clearTimeout(flashTimer)
+  document.removeEventListener('keydown', onBuyKey)
+  document.body.classList.remove('buy-open')
+})
 
 /** 按大类分段，顺序用后端给的固定顺序；'' 归成「未分类」放最后 */
 const groups = computed(() => {
@@ -275,6 +420,7 @@ async function applyAssign() {
 }
 
 onMounted(async () => {
+  document.addEventListener('keydown', onBuyKey)
   await load()
   // 侧栏和录入页下拉共用 store 里那份，进这页时对齐一次
   void store.fetchIngredients()
@@ -380,7 +526,13 @@ onMounted(async () => {
 
         <ul class="item-list">
           <li v-for="ing in g.items" :key="ing.id">
-            <div class="brand-item" :class="{ 'is-open': editingId === ing.id }">
+            <div
+              class="brand-item"
+              :class="{
+                'is-open': editingId === ing.id,
+                'is-batch-open': batchFor === ing.id,
+              }"
+            >
               <button
                 class="brand-head"
                 type="button"
@@ -395,6 +547,81 @@ onMounted(async () => {
                 </span>
                 <span class="chev brand-chev" :class="{ 'is-down': editingId === ing.id }" />
               </button>
+
+              <!-- 批次操作独立于「编辑食材名」：一个管买了几次，一个管词表本身 -->
+              <div class="ing-batch-actions">
+                <button
+                  class="btn ing-batch-btn"
+                  type="button"
+                  :disabled="acting"
+                  @click="batchFor === ing.id ? closeBatches() : loadBatches(ing)"
+                >
+                  {{ batchFor === ing.id ? '收起批次' : `批次${ing.item_count ? ` ${ing.item_count}` : ''}` }}
+                </button>
+                <button
+                  class="btn btn-primary ing-batch-btn"
+                  type="button"
+                  :disabled="acting"
+                  @click="batchFor === ing.id ? openBuy(ing) : (void loadBatches(ing).then(() => openBuy(ing)))"
+                >
+                  记一批
+                </button>
+              </div>
+
+              <div v-if="batchFor === ing.id" class="ing-batch-panel">
+                <p v-if="batchLoading" class="state">批次加载中…</p>
+                <p v-else-if="batchError" class="state state-error">{{ batchError }}</p>
+                <template v-else-if="batchData">
+                  <p class="ing-batch-total">
+                    在库 {{ batchData.batches.length }} 批 · {{ batchData.stock }} {{ batchData.ingredient.unit || '件' }}
+                  </p>
+
+                  <!-- 只给临期那批画进度条，门槛和商品页、清单页共用 -->
+                  <div v-if="soonestBatch" class="batch-summary">
+                    <div class="batch-summary-row">
+                      <span class="batch-summary-label">临期批次</span>
+                      <span class="batch-summary-date">{{ fmtMD(soonestBatch.expire_on) }}</span>
+                    </div>
+                    <ExpireBar
+                      :start="soonestBatch.produced_on || soonestBatch.added_on"
+                      :expire="soonestBatch.expire_on"
+                    />
+                    <p class="batch-summary-hint">
+                      {{
+                        soonestBatch.added_on
+                          ? `${fmtMD(soonestBatch.added_on)} 买的 ${soonestBatch.qty} ${soonestBatch.unit}`
+                          : `这批 ${soonestBatch.qty} ${soonestBatch.unit}`
+                      }}
+                    </p>
+                  </div>
+
+                  <div v-if="batchData.batches.length" class="batch-list">
+                    <div
+                      v-for="batch in batchData.batches"
+                      :key="batch.id"
+                      class="batch"
+                      :class="{ 'is-soonest': soonestBatch && batch.id === soonestBatch.id }"
+                    >
+                      <span class="batch-main">
+                        <span class="batch-expire">
+                          {{ batch.expire_on ? `${fmtMD(batch.expire_on)} 到期` : '未标到期' }}
+                        </span>
+                        <span class="batch-sub">
+                          {{ batch.added_on ? `${fmtMD(batch.added_on)} 买` : '没记购买日' }}
+                          · {{ batch.qty }} {{ batch.unit }}
+                          <template v-if="batch.produced_on"> · 生产 {{ fmtMD(batch.produced_on) }}</template>
+                          <template v-if="batch.sku_name"> · {{ batch.sku_name }}</template>
+                        </span>
+                      </span>
+                      <span class="batch-left" :class="`tone-${batchTone(batch.expire_on)}`">
+                        <span v-if="soonestBatch && batch.id === soonestBatch.id" class="batch-tag">临期</span>
+                        {{ batch.expire_on ? `${daysLeft(batch.expire_on)} 天` : '—' }}
+                      </span>
+                    </div>
+                  </div>
+                  <p v-else class="field-hint">还没记过批次，点「记一批」加第一条</p>
+                </template>
+              </div>
 
               <div v-if="editingId === ing.id" class="brand-edit ing-edit">
                 <label class="brand-field">
@@ -489,6 +716,64 @@ onMounted(async () => {
         </div>
       </div>
     </div>
+
+    <!-- 食材记批次：日期属于这一批，不是食材词表本身 -->
+    <Teleport to="body">
+      <div v-if="buyOpen" class="buy-mask" role="presentation" @click.self="closeBuy">
+        <div class="buy-sheet" role="dialog" aria-modal="true" aria-labelledby="ing-buy-title">
+          <p id="ing-buy-title" class="buy-title">记一批 {{ batchData?.ingredient?.name || '' }}</p>
+          <p class="buy-desc">同一食材买过几回就记几批，每批的日期各算各的。</p>
+
+          <label class="field">
+            <span class="field-label">购买日期</span>
+            <input v-model="buyForm.added_on" type="date" />
+          </label>
+
+          <div class="buy-row">
+            <label class="field">
+              <span class="field-label">到期日（选填）</span>
+              <input v-model="buyForm.expire_on" type="date" />
+            </label>
+            <label class="field">
+              <span class="field-label">数量</span>
+              <input v-model.number="buyForm.qty" type="number" min="0.01" step="1" />
+            </label>
+          </div>
+
+          <div class="buy-row">
+            <label class="field">
+              <span class="field-label">单位</span>
+              <input v-model="buyForm.unit" type="text" maxlength="8" placeholder="件 / 斤 / 盒" />
+            </label>
+            <label class="field">
+              <span class="field-label">位置（选填）</span>
+              <input v-model="buyForm.location" type="text" maxlength="40" placeholder="冰箱 / 冷冻层" list="ing-buy-locations" />
+            </label>
+          </div>
+          <datalist id="ing-buy-locations">
+            <option v-for="loc in store.locations" :key="loc.id" :value="loc.name" />
+          </datalist>
+
+          <label class="field">
+            <span class="field-label">生产日期（选填）</span>
+            <input v-model="buyForm.produced_on" type="date" />
+          </label>
+
+          <p class="buy-hint">
+            到期日不填就显示「未标到期」，不会画进度条；填了生产日期，进度条按真实保质期算，否则从购买日起算。
+          </p>
+
+          <p v-if="buyError" class="buy-error">{{ buyError }}</p>
+
+          <div class="buy-actions">
+            <button class="btn" type="button" :disabled="batchBusy" @click="closeBuy">取消</button>
+            <button class="btn btn-primary" type="button" :disabled="batchBusy" @click="submitBuy">
+              {{ batchBusy ? '记录中…' : '记下这一批' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
 
     <!-- 删除确认：不用 window.confirm，预览面板/iframe 里可能被拦 -->
     <div v-if="pendingDelete" class="side-modal-mask" @click.self="pendingDelete = null">
