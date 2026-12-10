@@ -211,22 +211,78 @@ function dueClass(item: Item): string {
   return 'badge'
 }
 // ---------------------------------------------------------------------------
+// 按商品聚合：同档案 / 同名的批次在首页合成一张卡
+// ---------------------------------------------------------------------------
+//
+// 库里一条 item 就是一个购买批次，但首页要回答的是「这件商品还剩多少、
+// 什么时候坏」——批次明细进编辑页看。聚合规则：sku 相同（散装退回按名称）
+// 合成一行，数量求和；进度条只画**最先到期**的那批（后端本就按到期日升序，
+// 代表批次取组内最早到期，排序也跟着它走）。
+// 吃掉 / 扔掉两个 tab 是消耗记录，一条就是一次事件，不聚合。
+
+interface ListRow {
+  key: string // 聚合键：多选按行选，删除时整组一起删
+  ids: number[] // 这一行覆盖的所有批次 id
+  rep: Item // 代表批次：在库视图 = 最先到期那批；历史视图 = 本身
+  qty: number // 聚合数量
+  batchCount: number // 批次数（>1 时卡片上加「N 批」小标）
+}
+
+const MERGED_FILTERS = new Set<string>(['active', 'soon', 'expired'])
+
+const listRows = computed<ListRow[]>(() => {
+  if (!MERGED_FILTERS.has(filter.value)) {
+    return items.value.map((it) => ({
+      key: `i${it.id}`,
+      ids: [it.id],
+      rep: it,
+      qty: it.qty,
+      batchCount: 1,
+    }))
+  }
+  const groups = new Map<string, Item[]>()
+  for (const it of items.value) {
+    const key = it.sku_id > 0 ? `s${it.sku_id}` : `n${it.name}`
+    const bucket = groups.get(key)
+    if (bucket) bucket.push(it)
+    else groups.set(key, [it])
+  }
+  const rows: ListRow[] = []
+  for (const [key, list] of groups) {
+    const dated = list.filter((i) => i.expire_on)
+    // 代表 = 最先到期的那批；整组都没填日期就用第一条
+    const rep = dated.length
+      ? dated.reduce((a, b) => (b.expire_on! < a.expire_on! ? b : a))
+      : list[0]
+    rows.push({
+      key,
+      ids: list.map((i) => i.id),
+      rep,
+      qty: list.reduce((sum, i) => sum + (Number(i.qty) || 0), 0),
+      batchCount: list.length,
+    })
+  }
+  return rows
+})
+
+// ---------------------------------------------------------------------------
 // 多选批量删除
 // ---------------------------------------------------------------------------
 //
 // 清一堆临期 / 过期的东西，一条条点进编辑页再删太折磨。进多选态后卡片点击
 // 变成「选中/取消」，底部浮条做全选和批量删。删除走每条一次的回收站接口，
 // 删错了能在回收站找回，不另外做批量撤销。
+// 聚合后一行 = 一件商品的所有批次：多选按行选，删除时整组一起删。
 
 const selectMode = ref(false)
-const selectedIds = ref<Set<number>>(new Set())
+const selectedIds = ref<Set<string>>(new Set())
 const deleting = ref(false)
 
-function toggleSel(id: number) {
+function toggleSel(key: string) {
   // 每次换一个新 Set：Set 的内部变更能被 Vue 追踪，但整体替换最省心
   const next = new Set(selectedIds.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
   selectedIds.value = next
 }
 
@@ -241,11 +297,15 @@ function exitSelect() {
 }
 
 const isAllSelected = computed(
-  () => items.value.length > 0 && items.value.every((i) => selectedIds.value.has(i.id)),
+  () =>
+    listRows.value.length > 0 &&
+    listRows.value.every((r) => selectedIds.value.has(r.key)),
 )
 
 function toggleAll() {
-  selectedIds.value = isAllSelected.value ? new Set() : new Set(items.value.map((i) => i.id))
+  selectedIds.value = isAllSelected.value
+    ? new Set()
+    : new Set(listRows.value.map((r) => r.key))
 }
 
 /** 批量删除成功的短提示：和错误条同一个位置，3 秒淡出 */
@@ -262,10 +322,12 @@ function flashNotice(text: string) {
 }
 
 async function deleteSelected() {
-  const ids = [...selectedIds.value]
-  if (!ids.length || deleting.value) return
+  const rows = listRows.value.filter((r) => selectedIds.value.has(r.key))
+  const ids = rows.flatMap((r) => r.ids)
+  if (!rows.length || deleting.value) return
   // 批量动作影响一大片，先确认；删除是进回收站的，反悔还有退路
-  if (!window.confirm(`把选中的 ${ids.length} 条删到回收站？`)) return
+  const label = rows.length === ids.length ? `${rows.length} 条` : `${rows.length} 项（共 ${ids.length} 批）`
+  if (!window.confirm(`把选中的 ${label}删到回收站？`)) return
   deleting.value = true
   try {
     const results = await Promise.allSettled(
@@ -299,8 +361,8 @@ async function deleteSelected() {
         <p class="subtitle">
           {{
             store.activeIngredientLabel && store.activeGroupName
-              ? `${store.activeGroupName} · 共 ${items.length} 件`
-              : `共 ${items.length} 件`
+              ? `${store.activeGroupName} · 共 ${listRows.length} 件`
+              : `共 ${listRows.length} 件`
           }}
         </p>
       </div>
@@ -394,54 +456,59 @@ async function deleteSelected() {
     </div>
 
     <ul v-else class="item-list" :class="{ 'is-refreshing': loading }">
-      <li v-for="item in items" :key="item.id">
+      <!-- row = 聚合后的一件商品；批次明细不在卡片上，进编辑页看 -->
+      <li v-for="row in listRows" :key="row.key">
         <!-- 多选态换成 div：RouterLink 的内部导航先于外层 click 执行，
              靠 preventDefault 拦不住，干脆不渲染链接 -->
         <component
           :is="selectMode ? 'div' : 'RouterLink'"
-          :to="selectMode ? undefined : `/item/${item.id}`"
+          :to="selectMode ? undefined : `/item/${row.rep.id}`"
           class="card item item-card"
           :class="{ 'is-picking': selectMode }"
-          @click="selectMode ? toggleSel(item.id) : undefined"
+          @click="selectMode ? toggleSel(row.key) : undefined"
         >
           <div class="row-top">
             <!-- 主图借关联商品的；手工散装条目没有商品档案，用首字占位，行高一致 -->
             <img
-              v-if="item.image"
+              v-if="row.rep.image"
               class="item-thumb item-thumb-lg"
-              :src="assetUrl(item.image)"
-              :alt="`${item.name} 的图片`"
+              :src="assetUrl(row.rep.image)"
+              :alt="`${row.rep.name} 的图片`"
               loading="lazy"
             />
             <span v-else class="item-thumb item-thumb-lg item-thumb-empty" aria-hidden="true">
-              {{ item.name.slice(0, 1) }}
+              {{ row.rep.name.slice(0, 1) }}
             </span>
 
             <div class="item-main">
-              <p class="item-name">{{ item.name }}</p>
-              <p class="item-meta">
-                <span v-if="item.category">{{ item.category }}</span>
-                <span v-if="item.group_name">{{ item.group_name }}</span>
-                <span v-if="item.location">{{ item.location }}</span>
-                <span v-if="item.qty">{{ item.qty }} {{ item.unit }}</span>
-                <!-- 吃掉 / 扔掉的条目不再显示到期日：保质期只对在库的东西有意义 -->
-                <span v-if="item.expire_on && item.status === 'active'">{{ item.expire_on }}</span>
+              <p class="item-name">
+                {{ row.rep.name }}
+                <!-- 多批时标一下，提示批次明细在编辑页里 -->
+                <span v-if="row.batchCount > 1" class="row-batches">{{ row.batchCount }} 批</span>
               </p>
-              <p v-if="item.ingredient || item.tags.length" class="item-tags">
+              <p class="item-meta">
+                <span v-if="row.rep.category">{{ row.rep.category }}</span>
+                <span v-if="row.rep.group_name">{{ row.rep.group_name }}</span>
+                <span v-if="row.rep.location">{{ row.rep.location }}</span>
+                <span v-if="row.qty">{{ row.qty }} {{ row.rep.unit }}</span>
+                <!-- 到期日显示最先到期那批的；吃掉 / 扔掉的条目不显示 -->
+                <span v-if="row.rep.expire_on && row.rep.status === 'active'">{{ row.rep.expire_on }}</span>
+              </p>
+              <p v-if="!selectMode && (row.rep.ingredient || row.rep.tags.length)" class="item-tags">
                 <!-- 食材是链接到「食记」的那层归类，点一下就筛出同食材的东西 -->
                 <span
-                  v-if="item.ingredient"
+                  v-if="row.rep.ingredient"
                   class="tag-chip tag-chip-sm tag-chip-ing"
                   role="button"
                   tabindex="0"
-                  :title="`只看食材「${item.ingredient}」`"
-                  @click.prevent.stop="openIngredient(item.ingredient)"
-                  @keydown.enter.prevent.stop="openIngredient(item.ingredient)"
+                  :title="`只看食材「${row.rep.ingredient}」`"
+                  @click.prevent.stop="openIngredient(row.rep.ingredient)"
+                  @keydown.enter.prevent.stop="openIngredient(row.rep.ingredient)"
                 >
-                  食材 {{ item.ingredient }}
+                  食材 {{ row.rep.ingredient }}
                 </span>
                 <span
-                  v-for="t in item.tags"
+                  v-for="t in row.rep.tags"
                   :key="t"
                   class="tag-chip tag-chip-sm"
                   role="button"
@@ -455,19 +522,19 @@ async function deleteSelected() {
               </p>
               <p class="item-badges">
                 <!-- 只有还在库的才谈得上保质期；已出库的标一下归属就够 -->
-                <span v-if="item.status === 'active'" :class="dueClass(item)">
-                  {{ dueText(item) }}
+                <span v-if="row.rep.status === 'active'" :class="dueClass(row.rep)">
+                  {{ dueText(row.rep) }}
                 </span>
-                <span v-else class="badge">{{ item.status === 'used' ? '已吃掉' : '已扔掉' }}</span>
+                <span v-else class="badge">{{ row.rep.status === 'used' ? '已吃掉' : '已扔掉' }}</span>
                 <button
-                  v-if="item.status === 'active' && item.qty > 0 && !selectMode"
+                  v-if="row.rep.status === 'active' && row.qty > 0 && !selectMode"
                   class="quick-out"
                   type="button"
-                  :disabled="outBusy === item.id"
-                  :aria-label="`吃掉 1 ${item.unit || '件'} ${item.name}`"
-                  @click.prevent.stop="quickOut(item)"
+                  :disabled="outBusy === row.rep.id"
+                  :aria-label="`吃掉 1 ${row.rep.unit || '件'} ${row.rep.name}`"
+                  @click.prevent.stop="quickOut(row.rep)"
                 >
-                  {{ outBusy === item.id ? '…' : item.qty > 1 ? '吃掉 1' : '吃完' }}
+                  {{ outBusy === row.rep.id ? '…' : row.qty > 1 ? '吃掉 1' : '吃完' }}
                 </button>
               </p>
             </div>
@@ -476,7 +543,7 @@ async function deleteSelected() {
             <span
               v-if="selectMode"
               class="pick-dot"
-              :class="{ 'is-on': selectedIds.has(item.id) }"
+              :class="{ 'is-on': selectedIds.has(row.key) }"
               aria-hidden="true"
             >
               <svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-11" /></svg>
@@ -484,12 +551,12 @@ async function deleteSelected() {
             <span v-else class="chev" aria-hidden="true" />
           </div>
 
-          <!-- 有到期日才画进度条；起点依次取生产日期 → 添加日期 → 入库日。
+          <!-- 进度条只画最先到期那批（row.rep）；起点依次取生产日期 → 添加日期 → 入库日。
                已吃掉 / 已扔掉的批次不再画：那条保质期已经结束了 -->
           <ExpireBar
-            v-if="item.status === 'active'"
-            :start="item.produced_on || item.added_on || item.created_at.slice(0, 10)"
-            :expire="item.expire_on"
+            v-if="row.rep.status === 'active'"
+            :start="row.rep.produced_on || row.rep.added_on || row.rep.created_at.slice(0, 10)"
+            :expire="row.rep.expire_on"
           />
         </component>
       </li>

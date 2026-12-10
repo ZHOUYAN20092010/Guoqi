@@ -2759,6 +2759,18 @@ a {
   stroke-linejoin: round;
 }
 
+/* 同商品多批的小标：提示批次明细在编辑页里 */
+.row-batches {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 0.6875rem;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
 /* 多选操作条：贴在底部导航上方，和撤销条同位 */
 .pick-bar {
   position: fixed;
