@@ -49,8 +49,6 @@ interface FormState {
   name: string
   code: string
   category: string
-  /** 食材：入库时批次会继承它，食记按它算「能做什么菜」。0 = 未归类 */
-  ingredient_id: number
   unit: string
   location: string
   group_id: number
@@ -66,7 +64,6 @@ const form = reactive<FormState>({
   name: '',
   code: '',
   category: '',
-  ingredient_id: 0,
   unit: '件',
   location: '',
   group_id: 0,
@@ -75,18 +72,6 @@ const form = reactive<FormState>({
   shelf_life_days: 0,
   note: '',
   tags: [],
-})
-
-/** 食材下拉按大类分组；顺序跟后端固定的大类顺序走 */
-const ingredientGroups = computed(() => {
-  const order = store.ingredientKinds
-  return order
-    .map((kind) => ({
-      kind,
-      label: kind || '未分类',
-      items: store.ingredients.filter((item) => item.kind === kind),
-    }))
-    .filter((group) => group.items.length > 0)
 })
 
 const sku = ref<Sku | null>(null)
@@ -407,7 +392,6 @@ async function load(id: number) {
       name: data.name,
       code: data.code,
       category: data.category,
-      ingredient_id: data.ingredient_id ?? 0,
       unit: data.unit || '件',
       location: data.location,
       group_id: data.group_id,
@@ -429,7 +413,6 @@ onMounted(() => {
   void store.fetchGroups()
   void store.fetchTags()
   void store.fetchBrands()
-  void store.fetchIngredients()
 })
 
 /**
@@ -454,7 +437,6 @@ watch(
       name: '',
       code: preset ? preset.toUpperCase() : '',
       category: '',
-      ingredient_id: 0,
       unit: '件',
       location: '',
       group_id: 0,
@@ -495,7 +477,6 @@ async function save() {
     name: form.name.trim(),
     code: form.code.trim().toUpperCase(),
     category: form.category.trim(),
-    ingredient_id: Number(form.ingredient_id) || 0,
     unit: form.unit.trim() || '件',
     location: form.location.trim(),
     group_id: Number(form.group_id) || 0,
@@ -755,27 +736,6 @@ function goBack() {
 
             <span class="field-hint">
               品牌按分类归拢，左侧栏点品牌就能筛出它家的商品；留空就是无品牌
-            </span>
-          </div>
-
-          <div class="field">
-            <span class="field-label">食材</span>
-            <!-- 只能从食材表里选：手打同义词会让食记把这道菜判成缺料 -->
-            <select v-model.number="form.ingredient_id" aria-label="食材">
-              <option :value="0">未归类</option>
-              <optgroup
-                v-for="group in ingredientGroups"
-                :key="group.kind || 'none'"
-                :label="group.label"
-              >
-                <option v-for="ing in group.items" :key="ing.id" :value="ing.id">
-                  {{ ing.name }}
-                </option>
-              </optgroup>
-            </select>
-            <span class="field-hint">
-              入库时批次会继承它，食记按食材算出「现在能做哪些菜」；表里没有的先去
-              <RouterLink class="link" to="/ingredients">食材管理</RouterLink> 加
             </span>
           </div>
 

@@ -57,8 +57,6 @@ interface FormState {
   unit: string
   category: string
   location: string
-  /** 食材：只能从食材表里选，0 = 未归类（食记只能按名称兜底） */
-  ingredient_id: number
   group_id: number
   expire_on: string
   produced_on: string
@@ -75,7 +73,6 @@ const form = reactive<FormState>({
   unit: '件',
   category: '',
   location: '',
-  ingredient_id: 0,
   group_id: 0,
   expire_on: '',
   produced_on: '',
@@ -83,21 +80,6 @@ const form = reactive<FormState>({
   barcode: '',
   note: '',
   status: 'active',
-})
-
-/**
- * 食材下拉按大类分组。食材表可能有几十项，平铺的话用户得从头扫到底。
- * 顺序用 store.ingredientKinds（后端固定顺序），不按中文名排。
- */
-const ingredientGroups = computed(() => {
-  const order = store.ingredientKinds
-  return order
-    .map((kind) => ({
-      kind,
-      label: kind || '未分类',
-      items: store.ingredients.filter((item) => item.kind === kind),
-    }))
-    .filter((group) => group.items.length > 0)
 })
 
 // ---------------------------------------------------------------------------
@@ -305,7 +287,6 @@ async function loadItem(id: number) {
       unit: item.unit || '件',
       category: item.category,
       location: item.location,
-      ingredient_id: item.ingredient_id || 0,
       group_id: item.group_id,
       expire_on: item.expire_on,
       produced_on: item.produced_on || '',
@@ -376,7 +357,6 @@ interface SkuSuggest {
   unit: string
   location: string
   group_id: number
-  ingredient_id: number
   shelf_life_days: number
 }
 
@@ -432,7 +412,6 @@ function pickSuggest(s: SkuSuggest) {
   form.unit = s.unit || '件'
   form.location = s.location
   form.group_id = s.group_id
-  form.ingredient_id = s.ingredient_id
   suggests.value = []
   suggestOpen.value = false
   hint.value = `已按「${s.name}」补好名称和位置这些，核对一下日期`
@@ -441,8 +420,6 @@ function pickSuggest(s: SkuSuggest) {
 onMounted(() => {
   // 分组下拉的数据；失败也不影响填表，只是选项少
   void store.fetchGroups()
-  // 食材下拉：表是手动维护的，拉不到就只剩「未归类」，保存本身不受影响
-  void store.fetchIngredients()
 
   if (isEdit.value) {
     void loadItem(itemId.value)
@@ -485,8 +462,6 @@ async function save() {
     barcode: form.barcode.trim(),
     category: form.category.trim(),
     location: form.location.trim(),
-    // 食材只发 id：名称由后端 join，改了食材名所有记录自动跟着变
-    ingredient_id: Number(form.ingredient_id) || 0,
     unit: form.unit.trim() || '件',
     qty: Number(form.qty),
     group_id: Number(form.group_id) || 0,
@@ -676,27 +651,6 @@ function goBack() {
                 <option v-for="g in store.groups" :key="g.id" :value="g.id">{{ g.name }}</option>
               </select>
             </label>
-          </div>
-
-          <div class="field">
-            <span class="field-label">食材</span>
-            <!-- 只能选，不许手打：多一个「鲜鸡蛋」这种同义词，食记就会判成缺料 -->
-            <select v-model.number="form.ingredient_id" aria-label="食材">
-              <option :value="0">未归类</option>
-              <optgroup
-                v-for="group in ingredientGroups"
-                :key="group.kind || 'none'"
-                :label="group.label"
-              >
-                <option v-for="ing in group.items" :key="ing.id" :value="ing.id">
-                  {{ ing.name }}
-                </option>
-              </optgroup>
-            </select>
-            <span class="field-hint">
-              食记按食材判断哪些菜能做；表里没有的先去
-              <RouterLink class="link" to="/ingredients">食材管理</RouterLink> 加
-            </span>
           </div>
         </div>
       </section>

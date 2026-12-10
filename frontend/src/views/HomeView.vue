@@ -177,16 +177,6 @@ function openTag(name: string) {
   if (tag) void router.push({ path: '/skus', query: { tag: String(tag.id) } })
 }
 
-/**
- * 点卡片上的食材 → 就地按这个食材筛清单。
- * 食材是在批次上的，不用跳商品库，也不用解析 URL：写进 store 再重拉即可。
- */
-function openIngredient(name: string) {
-  const found = store.ingredients.find((item) => item.name === name)
-  if (found) void store.setIngredient(found.id)
-  else void store.setIngredient('none')
-}
-
 function daysLeft(expireOn: string): number | null {
   if (!expireOn) return null
   const today = new Date()
@@ -494,19 +484,7 @@ async function deleteSelected() {
                 <!-- 到期日显示最先到期那批的；吃掉 / 扔掉的条目不显示 -->
                 <span v-if="row.rep.expire_on && row.rep.status === 'active'">{{ row.rep.expire_on }}</span>
               </p>
-              <p v-if="!selectMode && (row.rep.ingredient || row.rep.tags.length)" class="item-tags">
-                <!-- 食材是链接到「食记」的那层归类，点一下就筛出同食材的东西 -->
-                <span
-                  v-if="row.rep.ingredient"
-                  class="tag-chip tag-chip-sm tag-chip-ing"
-                  role="button"
-                  tabindex="0"
-                  :title="`只看食材「${row.rep.ingredient}」`"
-                  @click.prevent.stop="openIngredient(row.rep.ingredient)"
-                  @keydown.enter.prevent.stop="openIngredient(row.rep.ingredient)"
-                >
-                  食材 {{ row.rep.ingredient }}
-                </span>
+              <p v-if="!selectMode && row.rep.tags.length" class="item-tags">
                 <span
                   v-for="t in row.rep.tags"
                   :key="t"
