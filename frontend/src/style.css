@@ -222,9 +222,10 @@ a {
 }
 
 /* 有悬浮按钮的页面（清单页）多留一段底部空白：
-   滚到底时最后一条不会被 + 按钮压住。:has 目前主流浏览器都支持 */
+   滚到底时最后一条不会被 + 按钮压住。:has 目前主流浏览器都支持
+   136 = fab 顶 130（bottom 74 + 高 56）+ 6 余量。早先是 152，滚到底会白一大截。 */
 .app-main:has(.fab) {
-  padding-bottom: calc(152px + env(safe-area-inset-bottom));
+  padding-bottom: calc(136px + env(safe-area-inset-bottom));
 }
 
 /* ============================================================
@@ -1110,7 +1111,8 @@ a {
 .fab {
   position: fixed;
   right: max(16px, calc(50% - 280px + 16px));
-  bottom: calc(90px + env(safe-area-inset-bottom));
+  /* 74 = 底部导航（58）上方再留 16。原来是 90，和导航之间空了 32，白得很明显 */
+  bottom: calc(74px + env(safe-area-inset-bottom));
   z-index: 9;
   display: flex;
   align-items: center;
@@ -1852,10 +1854,11 @@ a {
 /* 顶部留白要同时满足两件事：
    1) 让开 fixed 的抽屉按钮（34 高 + top 10 = 底部 44）
    2) iOS 把页面嵌进 HA 的 iframe 时，env(safe-area-inset-top) 经常是 0，
-      只写 calc(env + 50) 会算成 60，标题离按钮只剩 16px，看起来像被压住。
-   所以加一个 76 的下限：env 为 0 时也有 32 的间距，有刘海时按 safe-area 继续往下让。 */
+      只写 calc(env + 50) 会算成 50，标题离按钮只剩 6px，看起来像被压住。
+   所以加一个 56 的下限：env 为 0 时也有 12px 间距（再加 .page-head 的 8px ⇒ 实际 20px）。
+   早先这里写的是 76，手机上「全部分组」和「保质期」之间空出 40px，白得发慌。 */
 .app-shell.has-toggle .app-main {
-  padding-top: max(76px, calc(max(10px, env(safe-area-inset-top)) + 50px));
+  padding-top: max(56px, calc(max(10px, env(safe-area-inset-top)) + 50px));
 }
 
 .app-side {
