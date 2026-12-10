@@ -400,3 +400,38 @@ export interface StatsReport {
     categories: StockSlice[]
   }
 }
+
+/** 食材消耗排行：比 ReportTop 多带食材 id 和所属大类 */
+export interface IngredientTop {
+  id: number
+  name: string
+  kind: string
+  unit: string
+  qty: number
+  times: number
+}
+
+/** 统计页「食材统计」的报表，口径与商品报表独立 */
+export interface IngredientReport {
+  days: number
+  from: string
+  to: string
+  daily: boolean
+  summary: {
+    out: number
+    tossed: number
+    times: number
+    prev_out: number
+    used_kinds: number
+    stock_kinds: number
+    soon_kinds: number
+    expired_kinds: number
+  }
+  trend: ReportBucket[]
+  by_kind: ReportSlice[]
+  top: IngredientTop[]
+  stock: {
+    total: number
+    kinds: Array<{ name: string; count: number; qty: number }>
+  }
+}

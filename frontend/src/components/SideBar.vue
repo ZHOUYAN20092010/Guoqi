@@ -6,7 +6,8 @@
   - 标签 → 商品库（skus），一个商品可挂多个标签，计数看档案数量；
   - 品牌 → 商品库（skus），一个商品只属于一个品牌；
   - 食材 → 首页清单（items），商品和批次都可挂，计数看在库批次。
-    食材和分组是**可叠加**的两个维度（冰箱 + 鸡蛋），切一个不清另一个。
+    食材和分组作用于同一张清单，是**互斥**的：选了食材就清分组，选分组就清食材，
+    免得两个条件求交集得到空表。清对方这件事统一在 store 的 setter 里做。
 
   食材段按**大类分档**（蛋奶、蔬菜、菌菇、肉类……），和食材管理页的分段同一份顺序：
   大类那行点一下筛整类，右侧箭头只负责收起/展开该类的食材；
@@ -139,8 +140,8 @@ function pickBrand(id: number | null) {
 }
 
 /**
- * 选一个食材。和分组一样只作用于清单，区别是两者可以叠加：
- * 「冰箱 + 鸡蛋」= 分组冰箱、食材鸡蛋。所以这里不碰 activeGroup。
+ * 选一个食材。和分组一样只作用于清单，且两者互斥：
+ * 选食材时 store 会清掉 activeGroup，选分组时反过来，避免交集空表。
  */
 async function pickIngredient(key: GroupKey) {
   if (route.path !== '/') {
@@ -417,7 +418,13 @@ async function confirmDeleteTag() {
       <button
         class="side-item"
         type="button"
-        :class="{ 'is-active': activeGroup === null && route.path === '/' }"
+        :class="{
+          'is-active':
+            activeGroup === null &&
+            activeIngredient === null &&
+            activeIngredientKind === null &&
+            route.path === '/',
+        }"
         @click="pick(null)"
       >
         <span class="side-name">全部</span>

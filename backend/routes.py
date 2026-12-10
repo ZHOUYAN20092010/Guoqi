@@ -247,6 +247,23 @@ async def get_report(request: web.Request) -> web.Response:
     return web.json_response(service.build_report(_cfg(request), days))
 
 
+async def get_ingredient_report(request: web.Request) -> web.Response:
+    """
+    GET /api/stats/ingredient-report?days=30 —— 统计页「食材统计」的图表数据。
+
+    和商品报表口径分开：按食材归属聚合消耗、大类占比、临期食材数。
+    流水靠 item/sku 归属 + 名称别名回溯到食材，历史流水也能归类。
+    """
+    raw = request.query.get("days", "30").strip()
+    try:
+        days = int(raw)
+    except ValueError as exc:
+        raise ApiError(400, "days 必须是整数") from exc
+    if days <= 0:
+        raise ApiError(400, "days 必须是正数")
+    return web.json_response(service.build_ingredient_report(_cfg(request), days))
+
+
 async def export_items(request: web.Request) -> web.Response:
     """
     GET /api/export —— 带 Content-Disposition，浏览器直接下载 JSON。
@@ -309,6 +326,21 @@ async def list_skus(request: web.Request) -> web.Response:
             _query_id(request, "brand"),
         )
     )
+
+
+async def sku_suggest(request: web.Request) -> web.Response:
+    """
+    GET /api/skus/suggest?q=薯片 —— 录入页名称联想。
+
+    输入时按名字模糊找已有商品档案（最多 8 条），前端选中后自动补全
+    单位 / 位置 / 分组 / 分类 / 食材。q 为空返回 []。
+    """
+    limit = request.query.get("limit", "8")
+    try:
+        n = int(limit)
+    except ValueError:
+        raise ApiError(400, "limit 必须是整数") from None
+    return web.json_response(service.suggest_skus(_cfg(request), request.query.get("q", ""), n))
 
 
 async def get_sku(request: web.Request) -> web.Response:
@@ -613,6 +645,7 @@ def register(app: web.Application) -> None:
 
     router.add_get("/api/stats", get_stats)
     router.add_get("/api/stats/report", get_report)
+    router.add_get("/api/stats/ingredient-report", get_ingredient_report)
     router.add_get("/api/config", get_ui_config)
     router.add_get("/api/groups", list_groups)
     router.add_post("/api/groups", create_group)
@@ -627,6 +660,8 @@ def register(app: web.Application) -> None:
     router.add_get("/api/skus", list_skus)
     router.add_post("/api/skus", create_sku)
     router.add_get("/api/skus/code/{code}", find_sku)
+    # 联想路由必须排在 /api/skus/{sku_id} 前面，不然 "suggest" 会被当成 id 吃掉
+    router.add_get("/api/skus/suggest", sku_suggest)
     router.add_get("/api/skus/{sku_id}", get_sku)
     router.add_put("/api/skus/{sku_id}", update_sku)
     router.add_patch("/api/skus/{sku_id}", update_sku)

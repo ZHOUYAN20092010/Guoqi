@@ -30,7 +30,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
-import { dateStr, expireProgress, quickDates, unitOptions } from '@/data/options'
+import { dateStr, daysLeft, expireProgress, quickDates, unitOptions } from '@/data/options'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useItemsStore } from '@/stores/items'
 import type { Item, ItemStatus } from '@/types'
@@ -99,6 +99,66 @@ const ingredientGroups = computed(() => {
     }))
     .filter((group) => group.items.length > 0)
 })
+
+// ---------------------------------------------------------------------------
+// 同名商品的其他批次
+// ---------------------------------------------------------------------------
+//
+// 商品录入现在按名称归并到同一商品档案（后端 create_item 里做），每次录入各算
+// 一批、日期各自独立。这里在编辑页把「同一商品的其他在库批次」列出来：
+// 用户改这一批的日期时，能一眼看到之前几批什么时候买的、什么时候到期，
+// 不再是一堆同名条目各说各话。点某批直接切过去编辑那一条。
+//
+// 已有档案的批次走 /api/skus/{id}（返回 items，按先到期先出排好）；
+// 没有档案的老散装数据（sku_id=0）按名称粗查 /api/items?q=。
+const siblingBatches = ref<Item[]>([])
+const siblingSku = ref<{ id: number; name: string } | null>(null)
+const siblingLoading = ref(false)
+
+/** 2026-12-15 → 12-15，和商品档案页同款 */
+function fmtMD(iso: string): string {
+  return iso ? `${iso.slice(5, 7)}-${iso.slice(8, 10)}` : ''
+}
+
+/** 剩余天数：日期口径统一走 options.daysLeft */
+function batchLeft(expireOn: string): string {
+  if (!expireOn) return '未标到期'
+  const days = daysLeft(expireOn)
+  if (days === null) return '未标到期'
+  if (days < 0) return `过期 ${-days} 天`
+  if (days === 0) return '今天到期'
+  return `还剩 ${days} 天`
+}
+
+async function loadSiblings(item: Item) {
+  siblingBatches.value = []
+  siblingSku.value = null
+  if (!item.name) return
+  siblingLoading.value = true
+  try {
+    if (item.sku_id > 0) {
+      const sku = await api.get<{ id: number; name: string; items?: Item[] }>(
+        `/api/skus/${item.sku_id}`,
+      )
+      siblingSku.value = { id: sku.id, name: sku.name }
+      siblingBatches.value = (sku.items ?? []).filter((b) => b.id !== item.id)
+    } else {
+      // 老散装数据没有档案：按名称查，前端滤掉自己和已消耗/扔掉的批次
+      const all = await api.get<Item[]>(`/api/items?filter=active&q=${encodeURIComponent(item.name)}`)
+      siblingBatches.value = all.filter((b) => b.id !== item.id && b.name === item.name)
+    }
+  } catch {
+    // 辅助信息，拉不到就当没有，别挡住主表单
+  } finally {
+    siblingLoading.value = false
+  }
+}
+
+/** 切到同商品另一批：先清守卫快照再跳，否则未保存改动会被确认框拦住 */
+async function editBatch(batch: Item) {
+  guard.markClean()
+  await router.replace(`/item/${batch.id}`)
+}
 
 /**
  * 到期时间的两种填法：
@@ -209,6 +269,8 @@ async function loadItem(id: number) {
     dateMode.value = item.produced_on ? 'range' : 'expire'
     if (item.created_at) baseStart.value = item.created_at.slice(0, 10)
     barcodeOpen.value = Boolean(item.barcode)
+    // 同商品还有哪些批次，编辑时并排给用户看（辅助信息，失败不影响主表单）
+    void loadSiblings(item)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载失败'
   } finally {
@@ -249,6 +311,79 @@ async function prefillByBarcode(barcode: string) {
     // 扫码带过来的名字 / 分类算预填，不该一进页面就提示「有未保存修改」
     guard.markClean()
   }
+}
+
+// ---------------------------------------------------------------------------
+// 名称联想：输入名字时按已有商品档案补全大概率相同的属性
+// ---------------------------------------------------------------------------
+
+/** 联想结果只要补全要用的字段，库存统计那些重列不拉 */
+interface SkuSuggest {
+  id: number
+  name: string
+  code: string
+  category: string
+  unit: string
+  location: string
+  group_id: number
+  ingredient_id: number
+  shelf_life_days: number
+}
+
+const suggests = ref<SkuSuggest[]>([])
+const suggestOpen = ref(false)
+let suggestTimer: number | null = null
+
+function onNameBlur() {
+  // 稍等再收起，让选项的点击先落地（mousedown.prevent 已挡焦点转移，这里是兜底）
+  window.setTimeout(() => {
+    suggestOpen.value = false
+  }, 150)
+}
+
+function onNameInput() {
+  // 只在新录入时联想；编辑旧记录改名是修正错字，弹补全反而添乱
+  if (isEdit.value) return
+  if (suggestTimer !== null) window.clearTimeout(suggestTimer)
+  const q = form.name.trim()
+  if (!q) {
+    suggests.value = []
+    suggestOpen.value = false
+    return
+  }
+  // 打字有停顿才发请求，每敲一个字打一次后端太吵
+  suggestTimer = window.setTimeout(async () => {
+    try {
+      const list = await api.get<SkuSuggest[]>(
+        `/api/skus/suggest?q=${encodeURIComponent(q)}`,
+      )
+      // 前缀命中的排前面：打「OO」想找的是 OO 薯片，不是 PB 薯片
+      const lower = q.toLowerCase()
+      list.sort(
+        (a, b) =>
+          Number(!a.name.toLowerCase().startsWith(lower)) -
+          Number(!b.name.toLowerCase().startsWith(lower)),
+      )
+      suggests.value = list
+      suggestOpen.value = list.length > 0
+    } catch {
+      // 联想是锦上添花，挂了就当没有
+      suggests.value = []
+      suggestOpen.value = false
+    }
+  }, 250)
+}
+
+/** 选中联想项：补齐大概率相同的属性；日期数量不动，这一批的日期得自己填 */
+function pickSuggest(s: SkuSuggest) {
+  form.category = s.category
+  form.unit = s.unit || '件'
+  form.location = s.location
+  form.group_id = s.group_id
+  form.ingredient_id = s.ingredient_id
+  suggests.value = []
+  suggestOpen.value = false
+  hint.value = `已按「${s.name}」补好单位位置这些，核对一下日期`
 }
 
 onMounted(() => {
@@ -423,7 +558,7 @@ function goBack() {
     <form v-else class="form" @submit.prevent="save">
       <section class="form-section">
         <div class="form-group">
-          <label class="field">
+          <div class="field field-name">
             <span class="field-label">名称 <em>*</em></span>
             <input
               v-model="form.name"
@@ -431,13 +566,31 @@ function goBack() {
               maxlength="80"
               placeholder="比如：全脂牛奶"
               enterkeyhint="done"
+              @input="onNameInput"
+              @blur="onNameBlur"
             />
-          </label>
+            <!-- 名称联想：库里已有相近商品时下拉提示，选中自动补全大概率相同的属性 -->
+            <ul
+              v-if="suggestOpen && suggests.length"
+              class="name-suggest"
+              role="listbox"
+              aria-label="已有商品联想"
+            >
+              <li v-for="s in suggests" :key="s.id">
+                <button type="button" class="ns-item" @mousedown.prevent="pickSuggest(s)">
+                  <span class="ns-name">{{ s.name }}</span>
+                  <span class="ns-meta">
+                    {{ s.unit }}<template v-if="s.location"> · {{ s.location }}</template>
+                  </span>
+                </button>
+              </li>
+            </ul>
+          </div>
 
           <div class="field-row">
             <label class="field field-grow">
               <span class="field-label">数量</span>
-              <input v-model.number="form.qty" type="number" min="0" step="0.5" inputmode="decimal" />
+              <input v-model.number="form.qty" type="number" min="1" step="1" inputmode="numeric" />
             </label>
             <label class="field field-grow">
               <span class="field-label">单位</span>
@@ -452,17 +605,9 @@ function goBack() {
             </label>
           </div>
 
+          <!-- 商品只按「分组」归类，不再单独填「分类」：两个维度容易混。
+               历史 category 数据保留在库里，不在这里编辑，也不影响统计口径。 -->
           <div class="field-row">
-            <div class="field field-grow">
-              <span class="field-label">分类</span>
-              <!-- 下拉 + ＋新建：候选由后端字典统一维护，手机上也能正常弹出 -->
-              <OptionPicker
-                v-model="form.category"
-                kind="category"
-                label="分类"
-                empty-label="未分类"
-              />
-            </div>
             <div class="field field-grow">
               <span class="field-label">位置</span>
               <OptionPicker
@@ -472,15 +617,14 @@ function goBack() {
                 empty-label="不填"
               />
             </div>
+            <label class="field field-grow">
+              <span class="field-label">分组</span>
+              <select v-model.number="form.group_id">
+                <option :value="0">未分组</option>
+                <option v-for="g in store.groups" :key="g.id" :value="g.id">{{ g.name }}</option>
+              </select>
+            </label>
           </div>
-
-          <label class="field">
-            <span class="field-label">分组</span>
-            <select v-model.number="form.group_id">
-              <option :value="0">未分组</option>
-              <option v-for="g in store.groups" :key="g.id" :value="g.id">{{ g.name }}</option>
-            </select>
-          </label>
 
           <div class="field">
             <span class="field-label">食材</span>
@@ -593,6 +737,47 @@ function goBack() {
               :start="dateMode === 'range' ? form.produced_on : form.added_on || baseStart"
               :expire="form.expire_on"
             />
+          </div>
+        </div>
+      </section>
+
+      <!-- 同一商品的其它在库批次：每批的购买日 / 到期日各自列清，点一下切过去编辑。
+           日期是「按批次」混不到一起的： grocery 多次买同一件，就该有多行。 -->
+      <section v-if="isEdit && siblingBatches.length" class="form-section">
+        <h2 class="form-section-title">
+          同商品的其它批次
+          <span class="sibling-count">{{ siblingBatches.length }}</span>
+        </h2>
+        <div class="form-group">
+          <p class="field-hint sibling-hint">
+            都是「{{ siblingSku?.name || form.name }}」；各批日期独立，点一行切过去改那一批。
+          </p>
+          <div class="batch-list">
+            <button
+              v-for="batch in siblingBatches"
+              :key="batch.id"
+              class="batch batch-link"
+              type="button"
+              @click="editBatch(batch)"
+            >
+              <span class="batch-main">
+                <span class="batch-expire">
+                  <span v-if="batch.note" class="batch-name">{{ batch.note }}</span>
+                  <span v-else>{{ batch.expire_on ? `${fmtMD(batch.expire_on)} 到期` : '未标到期' }}</span>
+                </span>
+                <span class="batch-sub">
+                  <template v-if="batch.note">
+                    {{ batch.expire_on ? `${fmtMD(batch.expire_on)} 到期` : '未标到期' }}
+                  </template>
+                  <template v-else>
+                    {{ batch.added_on ? `${fmtMD(batch.added_on)} 买` : '没记购买日' }}
+                  </template>
+                  · {{ batch.qty }} {{ batch.unit }}
+                  <template v-if="batch.produced_on"> · 生产 {{ fmtMD(batch.produced_on) }}</template>
+                </span>
+              </span>
+              <span class="batch-left">{{ batchLeft(batch.expire_on) }}</span>
+            </button>
           </div>
         </div>
       </section>

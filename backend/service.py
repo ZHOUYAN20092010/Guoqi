@@ -329,7 +329,17 @@ def get_item(cfg: Any, item_id: int) -> dict[str, Any]:
 
 
 def create_item(cfg: Any, payload: Any) -> dict[str, Any]:
-    """新建。返回落库后的完整记录（带 id 和时间戳）。"""
+    """
+    新建。返回落库后的完整记录（带 id 和时间戳）。
+
+    【同名自动合并】商品录入走的是这条路径，以前每录一次都是一条散装 item
+    （sku_id=0），同名商品在商品库里看不成一档，编辑页也只有孤零零一批。
+    现在按名称精确匹配商品档案：
+    - 命中已有档案 → 这条 item 挂到它的 sku_id 下，成为该商品的新一批；
+    - 没有档案 → 顺手建一个同名档案，再挂上去。
+    这样每次录入各算一批、日期各自独立，商品档案页就能把批次列全。
+    只在「手工录入没指定 sku_id」时归并；扫码入库本来就带档案，不重复建。
+    """
     data = _clean(payload, partial=False)
     _check_dates(data)
     # 没填添加日期就记成今天：只填到期日时，进度条从这天开始算
@@ -338,10 +348,43 @@ def create_item(cfg: Any, payload: Any) -> dict[str, Any]:
     # 新建就填 0 件，说明是"已经吃完"的记录，别留一条 0 件在库
     if float(data.get("qty") or 0) <= 1e-9 and str(data.get("status")) == "active":
         data["status"] = "used"
-    data["created_at"] = now_str()
-    data["updated_at"] = data["created_at"]
+    stamp = now_str()
+    data["created_at"] = stamp
+    data["updated_at"] = stamp
 
     with db.connect(cfg.db_path) as conn:
+        # 只有散装录入（sku_id=0）才尝试归并，避免覆盖调用方显式指定的档案
+        if int(data.get("sku_id") or 0) == 0 and str(data.get("name") or ""):
+            name = str(data["name"])
+            sku = repository.find_sku_by_name(conn, name)
+            # 历史同名散装条目一并归到这档，各算一批——这样老数据也能在
+            # 编辑页看到「同商品的其它批次」，不会只有新录入的才成组。
+            # 必须在 insert_item 之前做，否则新条目已是 sku_id>0，不会被这条 UPDATE 碰到。
+            if sku is not None:
+                repository.attach_same_name_items(conn, name, int(sku["id"]))
+            if sku is None:
+                # 顺手建一个同名档案：继承这次录入的品类/单位/位置/食材/分组，
+                # 保质期留 0——录入时到期日已经明确，不需要档案再推算。
+                sku_data = {
+                    "code": _new_code(conn),
+                    "name": name,
+                    "category": str(data.get("category") or ""),
+                    "ingredient_id": int(data.get("ingredient_id") or 0),
+                    "unit": str(data.get("unit") or "件"),
+                    "location": str(data.get("location") or ""),
+                    "group_id": int(data.get("group_id") or 0),
+                    "shelf_life_days": 0,
+                    "note": "",
+                    "brand_id": 0,
+                    "image": "",
+                    "created_at": stamp,
+                    "updated_at": stamp,
+                }
+                data["sku_id"] = repository.insert_sku(conn, sku_data)
+                repository.attach_same_name_items(conn, name, int(data["sku_id"]))
+            else:
+                data["sku_id"] = int(sku["id"])
+
         item_id = repository.insert_item(conn, data)
         created = repository.get_item(conn, item_id)
         # 手工录一条在库物品，也算一次入库，否则统计页的「入库」永远只有扫码来的
@@ -726,6 +769,19 @@ def list_skus(
     """商品库列表，带在库数量 / 批次数 / 最近到期日 / 标签 / 品牌。"""
     with db.connect(cfg.db_path) as conn:
         return repository.list_skus(conn, keyword.strip(), tag_id, brand_id)
+
+
+def suggest_skus(cfg: Any, keyword: str, limit: int = 8) -> list[dict[str, Any]]:
+    """
+    录入页名称联想。keyword 空就返回空（前端不打这请求）；
+    limit 收在 1..20，防呆。
+    """
+    kw = str(keyword or "").strip()
+    if not kw:
+        return []
+    limit = max(1, min(int(limit), 20))
+    with db.connect(cfg.db_path) as conn:
+        return repository.find_sku_suggestions(conn, kw, limit)
 
 
 def get_sku(cfg: Any, sku_id: int) -> dict[str, Any]:
@@ -2312,6 +2368,216 @@ def build_report(cfg: Any, days: int) -> dict[str, Any]:
             "total": total_active,
             "groups": stock_groups,
             "categories": stock_categories,
+        },
+    }
+
+
+def _ingredient_index(ingredients: list[dict[str, Any]]) -> tuple[dict[int, dict[str, Any]], dict[str, int]]:
+    """
+    食材字典建两份索引：id → 行，以及 名称/别名 → id。
+
+    流水表没有 ingredient_id（加列对历史流水无效），只能靠名字把流水认回食材。
+    别名也要认——记录里可能写「西红柿」，字典里叫「番茄」。
+    """
+    by_id: dict[int, dict[str, Any]] = {}
+    by_name: dict[str, int] = {}
+    for row in ingredients:
+        ing_id = int(row["id"])
+        by_id[ing_id] = row
+        by_name[str(row["name"]).strip()] = ing_id
+        for alias in str(row.get("aliases") or "").split(","):
+            key = alias.strip()
+            if key:
+                by_name.setdefault(key, ing_id)
+    return by_id, by_name
+
+
+def build_ingredient_report(cfg: Any, days: int) -> dict[str, Any]:
+    """
+    统计页「食材统计」的独立报表。
+
+    为什么要独立：商品报表按分组/品类聚合，而食材是另一条线（食记按它判断能做哪些菜），
+    用户关心的是「哪种食材消耗最多、按肉类/蔬菜等大类占比、多少食材临期」。
+    混进商品报表会让两边的口径互相污染。
+
+    【食材归属怎么来】流水表 stock_logs 只有 item_id / sku_id，没有 ingredient_id：
+    1. item_id → items.ingredient_id（手记批次，直接挂了食材）；
+    2. sku_id → skus.ingredient_id（商品档案入库的批次）；
+    3. 都没有 → 用流水里的名字去食材字典按名称/别名认。
+    三条都认不出来就归到「未归类」，不猜、不丢。
+    历史流水因为只存了快照，主要靠第 3 条兜底，可能略有偏差，但比直接丢掉强。
+    """
+    if days not in REPORT_DAYS:
+        days = 30
+
+    today = date.fromisoformat(today_str())
+    start = today - timedelta(days=days - 1)
+    prev_end = start - timedelta(days=1)
+    prev_start = prev_end - timedelta(days=days - 1)
+    start_s, today_s = start.isoformat(), today.isoformat()
+
+    with db.connect(cfg.db_path) as conn:
+        logs = repository.logs_between(conn, prev_start.isoformat(), today_s)
+        ingredients = repository.list_ingredients(conn)
+        all_items = repository.all_items(conn)
+        all_skus = repository.list_skus(conn)
+
+    by_id, by_name = _ingredient_index(ingredients)
+    # item / sku → 食材 id 的映射。只对 >0 的建立，未归类不进映射。
+    item_to_ing = {
+        int(i["id"]): int(i["ingredient_id"])
+        for i in all_items
+        if int(i.get("ingredient_id") or 0) > 0
+    }
+    sku_to_ing = {
+        int(s["id"]): int(s["ingredient_id"])
+        for s in all_skus
+        if int(s.get("ingredient_id") or 0) > 0
+    }
+
+    def resolve_ing(row: dict[str, Any]) -> int:
+        """把一条流水认回食材 id；认不出来返回 0。"""
+        item_id = int(row.get("item_id") or 0)
+        if item_id and item_id in item_to_ing:
+            return item_to_ing[item_id]
+        sku_id = int(row.get("sku_id") or 0)
+        if sku_id and sku_id in sku_to_ing:
+            return sku_to_ing[sku_id]
+        name = str(row.get("name") or "").strip()
+        return by_name.get(name, 0)
+
+    rows = [r for r in logs if str(r["day"]) >= start_s]
+    previous = [r for r in logs if str(r["day"]) < start_s]
+
+    out_total = 0.0
+    tossed = 0.0
+    times = 0
+    prev_out = 0.0
+    used_kinds: set[int] = set()
+
+    # ---- 趋势 ----
+    daily, buckets = _buckets(start, today)
+    index = {bucket["key"]: bucket for bucket in buckets}
+    for row in rows:
+        qty = float(row["qty"])
+        if not resolve_ing(row):
+            continue  # 未归类的流水不进食材报表
+        day = date.fromisoformat(str(row["day"]))
+        key = day.isoformat() if daily else (day - timedelta(days=day.weekday())).isoformat()
+        bucket = index.get(key)
+        if qty < 0:
+            amount = -qty
+            out_total += amount
+            times += 1
+            used_kinds.add(resolve_ing(row))
+            if row["reason"] == "tossed":
+                tossed += amount
+            if bucket is not None:
+                bucket["out"] += amount
+                if row["reason"] == "tossed":
+                    bucket["tossed"] += amount
+                else:
+                    bucket["used"] += amount
+        elif qty > 0 and bucket is not None:
+            bucket["inbound"] += qty
+    for row in previous:
+        if float(row["qty"]) < 0 and resolve_ing(row):
+            prev_out += -float(row["qty"])
+    for bucket in buckets:
+        for field in ("out", "used", "tossed", "inbound"):
+            bucket[field] = _round(bucket[field])
+
+    # ---- 按食材聚合：消耗排行 + 大类占比 ----
+    by_ingredient: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        qty = float(row["qty"])
+        if qty >= 0:
+            continue
+        ing_id = resolve_ing(row)
+        if not ing_id:
+            continue
+        ing = by_id.get(ing_id, {})
+        slot = by_ingredient.setdefault(
+            ing_id,
+            {
+                "id": ing_id,
+                "name": str(ing.get("name") or "未命名"),
+                "kind": str(ing.get("kind") or ""),
+                "unit": str(ing.get("unit") or str(row.get("unit") or "件")),
+                "qty": 0.0,
+                "times": 0,
+            },
+        )
+        slot["qty"] += -qty
+        slot["times"] += 1
+
+    def _sorted(items_in: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        items_in.sort(key=lambda x: (-x["qty"], -x["times"], x.get("name") or ""))
+        for it in items_in:
+            it["qty"] = _round(it["qty"])
+        return items_in
+
+    ranked = _sorted(list(by_ingredient.values()))
+
+    # 大类占比：INGREDIENT_KINDS 固定顺序，未归类的沉底
+    by_kind_acc: dict[str, dict[str, Any]] = {}
+    for slot in by_ingredient.values():
+        kind = str(slot.get("kind") or "") or "未分类"
+        k = by_kind_acc.setdefault(kind, {"name": kind, "qty": 0.0, "times": 0})
+        k["qty"] += float(slot["qty"])
+        k["times"] += int(slot["times"])
+    kind_order = {kind: i for i, kind in enumerate(INGREDIENT_KINDS)}
+    by_kind = _sorted(list(by_kind_acc.values()))
+    by_kind.sort(key=lambda x: kind_order.get(str(x["name"]), len(kind_order)))
+
+    # ---- 在库食材构成（和时间窗无关，永远看当下）----
+    soon_boundary = soon_until(today_str(), cfg.soon_days)
+    stock_kinds: dict[str, dict[str, Any]] = {}
+    soon_kinds: set[int] = set()
+    expired_kinds: set[int] = set()
+    stock_ing_ids: set[int] = set()
+    for item in all_items:
+        if str(item.get("status") or "") != "active":
+            continue
+        ing_id = int(item.get("ingredient_id") or 0)
+        if not ing_id or ing_id not in by_id:
+            continue
+        stock_ing_ids.add(ing_id)
+        expire = str(item.get("expire_on") or "")
+        if expire and expire < today_s:
+            expired_kinds.add(ing_id)
+        elif expire and expire <= soon_boundary:
+            soon_kinds.add(ing_id)
+        kind = str(by_id[ing_id].get("kind") or "") or "未分类"
+        k = stock_kinds.setdefault(kind, {"name": kind, "count": 0, "qty": 0.0})
+        k["count"] += 1
+        k["qty"] += float(item.get("qty") or 0)
+    stock_list = list(stock_kinds.values())
+    stock_list.sort(key=lambda x: (-x["count"], kind_order.get(str(x["name"]), len(kind_order))))
+    for s in stock_list:
+        s["qty"] = _round(s["qty"])
+
+    return {
+        "days": days,
+        "from": start_s,
+        "to": today_s,
+        "daily": daily,
+        "summary": {
+            "out": _round(out_total),
+            "tossed": _round(tossed),
+            "times": times,
+            "prev_out": _round(prev_out),
+            "used_kinds": len(used_kinds),
+            "stock_kinds": len(stock_ing_ids),
+            "soon_kinds": len(soon_kinds - expired_kinds),
+            "expired_kinds": len(expired_kinds),
+        },
+        "trend": buckets,
+        "by_kind": by_kind,
+        "top": ranked[:REPORT_TOP],
+        "stock": {
+            "total": len(stock_ing_ids),
+            "kinds": stock_list,
         },
     }
 

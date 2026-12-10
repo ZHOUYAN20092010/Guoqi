@@ -58,9 +58,9 @@ export const useItemsStore = defineStore('items', () => {
   /**
    * 食材筛选（侧栏第四段）。
    *
-   * 和 activeGroup 一样只作用于清单，但它俩是**两个维度**，可以叠加：
-   * 「冰箱里的鸡蛋」= 分组「冰箱」+ 食材「鸡蛋」。所以切分组时不清食材，
-   * 切食材时也不清分组——页头会把当前条件都写出来。
+   * 和 activeGroup 一样只作用于清单，但它俩是**同一维度的两种看法**，互斥：
+   * 点了食材就不看分组，点了分组也不看食材——两个条件求交集通常是空表，
+   * 用户只会以为筛选坏了。切换时由 store 清掉对方（不是 SideBar 各清各的）。
    * null = 不限，'none' = 只看未归类，数字 = 该食材。
    */
   const ingredients = ref<Ingredient[]>([])
@@ -351,9 +351,14 @@ export const useItemsStore = defineStore('items', () => {
   async function setIngredient(next: GroupKey, sync = true) {
     // 和「按大类筛」是同一维度的两种粒度：这次点了什么就以什么为准。
     // next = null（全部食材）也要把大类清掉，否则点「全部」还在筛着「肉类」。
-    const changed = activeIngredient.value !== next || activeIngredientKind.value !== null
+    // 同时和分组互斥：点食材就把分组清掉，避免两个条件叠加出空表。
+    const changed =
+      activeIngredient.value !== next ||
+      activeIngredientKind.value !== null ||
+      activeGroup.value !== null
     activeIngredient.value = next
     activeIngredientKind.value = null
+    activeGroup.value = null
     if (!sync || !changed) return
     await fetchItems()
   }
@@ -365,9 +370,13 @@ export const useItemsStore = defineStore('items', () => {
    * 传 null（全部食材）时同样两边都清。key = 'none' 表示「食材没填大类」的那一组。
    */
   async function setIngredientKind(next: string | null, sync = true) {
-    const changed = activeIngredientKind.value !== next || activeIngredient.value !== null
+    const changed =
+      activeIngredientKind.value !== next ||
+      activeIngredient.value !== null ||
+      activeGroup.value !== null
     activeIngredientKind.value = next
     activeIngredient.value = null
+    activeGroup.value = null
     if (!sync || !changed) return
     await fetchItems()
   }
@@ -446,8 +455,15 @@ export const useItemsStore = defineStore('items', () => {
    * 这里再拉就是重复请求。
    */
   async function setGroup(next: GroupKey, sync = true) {
-    const changed = activeGroup.value !== next
+    // 分组和食材（含食材大类）只能选一个：点分组就把食材那两个清掉。
+    // changed 要把被清掉的也算进去，否则「原分组相同、但食材正选着」时不会重拉列表。
+    const changed =
+      activeGroup.value !== next ||
+      activeIngredient.value !== null ||
+      activeIngredientKind.value !== null
     activeGroup.value = next
+    activeIngredient.value = null
+    activeIngredientKind.value = null
     if (!sync || !changed) return
     await Promise.all([fetchItems(), fetchGroups()])
   }

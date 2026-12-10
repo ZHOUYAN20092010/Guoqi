@@ -880,6 +880,60 @@ a {
   padding: 10px 14px;
 }
 
+/* 名称联想下拉：贴在名称输入框正下方，点一条就把那件商品的属性补进来 */
+.field-name {
+  position: relative;
+}
+
+.name-suggest {
+  position: absolute;
+  top: calc(100% - 8px);
+  left: 10px;
+  right: 10px;
+  z-index: 40;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  overflow: hidden;
+}
+
+.ns-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.ns-item:active {
+  background: var(--fill);
+}
+
+.ns-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ns-meta {
+  flex: none;
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+
 .field-row {
   display: flex;
 }
@@ -1257,6 +1311,18 @@ a {
 .seg-range .chip {
   padding: 6px 2px;
   font-size: 0.75rem;
+}
+
+/* 统计页「食材 / 商品」两大块切换：整行铺满，和区间切换拉开距离 */
+.stat-tabs {
+  margin: -4px 0 18px;
+  max-width: 360px;
+}
+
+/* 食材消耗排行里的大类标注，弱化显示不抢主名 */
+.bar-kind {
+  color: var(--text-2);
+  font-weight: 400;
 }
 
 /* 带图标的数字卡：图标在上，数字和标签在下 */
@@ -3534,6 +3600,12 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+/* 批次自定义名称：作为这一行的主标题，和日期区分开 */
+.batch-name {
+  color: var(--text-0);
+  font-weight: 600;
+}
+
 .batch-sub {
   font-size: 0.75rem;
   line-height: 1.45;
@@ -3573,6 +3645,38 @@ a {
   background: var(--accent-soft);
   color: var(--accent);
   font-size: 0.6875rem;
+}
+
+/* 商品编辑页「同商品的其它批次」：复用 .batch 布局，但整行是可点按钮。
+   button 默认样式要清掉，否则在手机上会出现灰底和边框。 */
+.batch-link {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.batch-link:active {
+  background: var(--fill);
+}
+
+.sibling-count {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+  vertical-align: 1px;
+}
+
+.sibling-hint {
+  margin: 0 0 4px;
 }
 
 

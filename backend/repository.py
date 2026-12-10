@@ -442,6 +442,57 @@ def find_sku_by_code(
     return dict(row) if row else None
 
 
+def find_sku_suggestions(
+    conn: sqlite3.Connection, keyword: str, limit: int = 8
+) -> list[dict[str, Any]]:
+    """
+    名称联想：录入页输入时按名字模糊找已有商品档案，用于自动补全属性。
+
+    只回补全要用的轻字段，不带 stock / batches 这些统计列。
+    keyword 非空时做包含匹配（LIKE %kw%），按最近改动排序——刚录的最常用。
+    """
+    sql = (
+        "SELECT id, name, code, category, unit, location, group_id,"
+        " ingredient_id, shelf_life_days FROM skus WHERE name LIKE ?"
+        " ORDER BY skus.updated_at DESC, skus.id DESC LIMIT ?"
+    )
+    return [
+        dict(row)
+        for row in conn.execute(sql, (f"%{keyword}%", int(limit)))
+    ]
+
+
+def find_sku_by_name(
+    conn: sqlite3.Connection, name: str, exclude_id: int = 0
+) -> dict[str, Any] | None:
+    """
+    按名称精确找商品档案。商品录入的同名归并用；exclude_id 排除自己。
+
+    COLLATE NOCASE 只影响英文大小写；中文仍是逐字精确匹配——
+    「鸡蛋」不会吃到「土鸡蛋」，这点很重要，归并错比不归并更糟。
+    """
+    row = conn.execute(
+        "SELECT * FROM skus WHERE name = ? COLLATE NOCASE AND id != ? LIMIT 1",
+        (name, exclude_id),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def attach_same_name_items(conn: sqlite3.Connection, name: str, sku_id: int) -> int:
+    """
+    把库里所有同名散装条目挂到这个档案下，返回挂过去的条数。
+
+    只动 sku_id=0 的散装条目，且名称逐字精确匹配——历史数据里同名的
+    条目是「同一个东西买了几次」，归到一档各算一批才对；不同名的绝不碰。
+    只补 sku_id，不碰数量/日期/状态，归并前后清单看起来完全一样。
+    """
+    cur = conn.execute(
+        "UPDATE items SET sku_id = ? WHERE sku_id = 0 AND name = ? COLLATE NOCASE",
+        (sku_id, name),
+    )
+    return int(cur.rowcount or 0)
+
+
 def any_sku_code(conn: sqlite3.Connection, code: str) -> bool:
     """码是否已被占用（自动生成时用，不需要排除自己）。"""
     return conn.execute("SELECT 1 FROM skus WHERE code = ? LIMIT 1", (code,)).fetchone() is not None

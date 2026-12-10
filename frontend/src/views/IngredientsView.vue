@@ -97,6 +97,8 @@ const batchError = ref('')
 const buyOpen = ref(false)
 const buyError = ref('')
 const buyForm = reactive({
+  /** 这一批的自定义名称（如「菜场土鸡蛋」「会员价那箱」），存 item.note */
+  note: '',
   added_on: dateStr(0),
   expire_on: '',
   produced_on: '',
@@ -148,6 +150,7 @@ function closeBatches() {
 }
 
 function openBuy(ingredient: Ingredient) {
+  buyForm.note = ''
   buyForm.added_on = dateStr(0)
   buyForm.expire_on = ''
   buyForm.produced_on = ''
@@ -185,6 +188,7 @@ async function submitBuy() {
   buyError.value = ''
   try {
     await api.post(`/api/ingredients/${ingredientId}/batches`, {
+      note: buyForm.note.trim(),
       added_on: buyForm.added_on,
       expire_on: buyForm.expire_on,
       produced_on: buyForm.produced_on,
@@ -604,10 +608,16 @@ onMounted(async () => {
                     >
                       <span class="batch-main">
                         <span class="batch-expire">
-                          {{ batch.expire_on ? `${fmtMD(batch.expire_on)} 到期` : '未标到期' }}
+                          <span v-if="batch.note" class="batch-name">{{ batch.note }}</span>
+                          <span v-else>{{ batch.expire_on ? `${fmtMD(batch.expire_on)} 到期` : '未标到期' }}</span>
                         </span>
                         <span class="batch-sub">
-                          {{ batch.added_on ? `${fmtMD(batch.added_on)} 买` : '没记购买日' }}
+                          <template v-if="batch.note">
+                            {{ batch.expire_on ? `${fmtMD(batch.expire_on)} 到期` : '未标到期' }}
+                          </template>
+                          <template v-else>
+                            {{ batch.added_on ? `${fmtMD(batch.added_on)} 买` : '没记购买日' }}
+                          </template>
                           · {{ batch.qty }} {{ batch.unit }}
                           <template v-if="batch.produced_on"> · 生产 {{ fmtMD(batch.produced_on) }}</template>
                           <template v-if="batch.sku_name"> · {{ batch.sku_name }}</template>
@@ -723,6 +733,17 @@ onMounted(async () => {
         <div class="buy-sheet" role="dialog" aria-modal="true" aria-labelledby="ing-buy-title">
           <p id="ing-buy-title" class="buy-title">记一批 {{ batchData?.ingredient?.name || '' }}</p>
           <p class="buy-desc">同一食材买过几回就记几批，每批的日期各算各的。</p>
+
+          <label class="field">
+            <span class="field-label">这批叫什么（选填）</span>
+            <input
+              v-model="buyForm.note"
+              type="text"
+              maxlength="40"
+              placeholder="如：菜场那箱、会员价囤货"
+            />
+            <span class="field-hint">给这批起个名，批次列表里会更好认</span>
+          </label>
 
           <label class="field">
             <span class="field-label">购买日期</span>

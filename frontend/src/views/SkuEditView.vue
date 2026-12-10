@@ -779,27 +779,18 @@ function goBack() {
             </span>
           </div>
 
-          <div class="field-row">
-            <label class="field field-grow">
-              <span class="field-label">单位</span>
-              <select v-model="form.unit">
-                <option v-for="u in unitOptions" :key="u" :value="u">{{ u }}</option>
-                <!-- 老数据里可能有不在清单里的单位（比如「公斤」），留着别丢 -->
-                <option v-if="!unitOptions.includes(form.unit)" :value="form.unit">
-                  {{ form.unit }}（旧值）
-                </option>
-              </select>
-            </label>
-            <div class="field field-grow">
-              <span class="field-label">分类</span>
-              <OptionPicker
-                v-model="form.category"
-                kind="category"
-                label="分类"
-                empty-label="未分类"
-              />
-            </div>
-          </div>
+          <!-- 商品只按「分组」归类，不再单独填「分类」，免得和分组搞混。
+               历史 category 仍存在档案里，不在这里编辑。 -->
+          <label class="field">
+            <span class="field-label">单位</span>
+            <select v-model="form.unit">
+              <option v-for="u in unitOptions" :key="u" :value="u">{{ u }}</option>
+              <!-- 老数据里可能有不在清单里的单位（比如「公斤」），留着别丢 -->
+              <option v-if="!unitOptions.includes(form.unit)" :value="form.unit">
+                {{ form.unit }}（旧值）
+              </option>
+            </select>
+          </label>
 
           <div class="field-row">
             <div class="field field-grow">
