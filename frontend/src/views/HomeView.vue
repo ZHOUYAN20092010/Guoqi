@@ -12,7 +12,7 @@
   【改剩余天数文案】dueText() / dueClass() 两个函数。
 -->
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 
@@ -84,6 +84,7 @@ onBeforeUnmount(() => {
   if (searchTimer !== null) window.clearTimeout(searchTimer)
   stopOutTimer()
   if (errorTimer !== null) window.clearTimeout(errorTimer)
+  if (noticeTimer !== null) window.clearTimeout(noticeTimer)
 })
 
 // ---------------------------------------------------------------------------
@@ -209,6 +210,79 @@ function dueClass(item: Item): string {
   if (days <= 3) return 'badge badge-warn'
   return 'badge'
 }
+// ---------------------------------------------------------------------------
+// 多选批量删除
+// ---------------------------------------------------------------------------
+//
+// 清一堆临期 / 过期的东西，一条条点进编辑页再删太折磨。进多选态后卡片点击
+// 变成「选中/取消」，底部浮条做全选和批量删。删除走每条一次的回收站接口，
+// 删错了能在回收站找回，不另外做批量撤销。
+
+const selectMode = ref(false)
+const selectedIds = ref<Set<number>>(new Set())
+const deleting = ref(false)
+
+function toggleSel(id: number) {
+  // 每次换一个新 Set：Set 的内部变更能被 Vue 追踪，但整体替换最省心
+  const next = new Set(selectedIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selectedIds.value = next
+}
+
+function enterSelect() {
+  selectMode.value = true
+  selectedIds.value = new Set()
+}
+
+function exitSelect() {
+  selectMode.value = false
+  selectedIds.value = new Set()
+}
+
+const isAllSelected = computed(
+  () => items.value.length > 0 && items.value.every((i) => selectedIds.value.has(i.id)),
+)
+
+function toggleAll() {
+  selectedIds.value = isAllSelected.value ? new Set() : new Set(items.value.map((i) => i.id))
+}
+
+/** 批量删除成功的短提示：和错误条同一个位置，3 秒淡出 */
+const notice = ref('')
+let noticeTimer: number | null = null
+
+function flashNotice(text: string) {
+  notice.value = text
+  if (noticeTimer !== null) window.clearTimeout(noticeTimer)
+  noticeTimer = window.setTimeout(() => {
+    notice.value = ''
+    noticeTimer = null
+  }, 3000)
+}
+
+async function deleteSelected() {
+  const ids = [...selectedIds.value]
+  if (!ids.length || deleting.value) return
+  // 批量动作影响一大片，先确认；删除是进回收站的，反悔还有退路
+  if (!window.confirm(`把选中的 ${ids.length} 条删到回收站？`)) return
+  deleting.value = true
+  try {
+    const results = await Promise.allSettled(
+      ids.map((id) => api.del<{ deleted: boolean }>(`/api/items/${id}`)),
+    )
+    const ok = results.filter((r) => r.status === 'fulfilled').length
+    exitSelect()
+    await Promise.all([store.fetchItems(), loadStats()])
+    if (ok === ids.length) {
+      flashNotice(`已删 ${ok} 条，误删的到回收站找回`)
+    } else {
+      showActionError(`有 ${ids.length - ok} 条没删掉，稍后再试`)
+    }
+  } finally {
+    deleting.value = false
+  }
+}
 </script>
 
 <template>
@@ -230,7 +304,12 @@ function dueClass(item: Item): string {
           }}
         </p>
       </div>
-      <RouterLink class="head-link" to="/skus">商品库</RouterLink>
+      <div class="head-actions">
+        <button class="head-link" type="button" @click="selectMode ? exitSelect() : enterSelect()">
+          {{ selectMode ? '取消' : '多选' }}
+        </button>
+        <RouterLink class="head-link" to="/skus">商品库</RouterLink>
+      </div>
     </header>
 
     <!-- 过期 / 临期提醒：只在真有东西时出现，点一下直接切到对应筛选 -->
@@ -316,7 +395,15 @@ function dueClass(item: Item): string {
 
     <ul v-else class="item-list" :class="{ 'is-refreshing': loading }">
       <li v-for="item in items" :key="item.id">
-        <RouterLink :to="`/item/${item.id}`" class="card item item-card">
+        <!-- 多选态换成 div：RouterLink 的内部导航先于外层 click 执行，
+             靠 preventDefault 拦不住，干脆不渲染链接 -->
+        <component
+          :is="selectMode ? 'div' : 'RouterLink'"
+          :to="selectMode ? undefined : `/item/${item.id}`"
+          class="card item item-card"
+          :class="{ 'is-picking': selectMode }"
+          @click="selectMode ? toggleSel(item.id) : undefined"
+        >
           <div class="row-top">
             <!-- 主图借关联商品的；手工散装条目没有商品档案，用首字占位，行高一致 -->
             <img
@@ -373,7 +460,7 @@ function dueClass(item: Item): string {
                 </span>
                 <span v-else class="badge">{{ item.status === 'used' ? '已吃掉' : '已扔掉' }}</span>
                 <button
-                  v-if="item.status === 'active' && item.qty > 0"
+                  v-if="item.status === 'active' && item.qty > 0 && !selectMode"
                   class="quick-out"
                   type="button"
                   :disabled="outBusy === item.id"
@@ -385,7 +472,16 @@ function dueClass(item: Item): string {
               </p>
             </div>
 
-            <span class="chev" aria-hidden="true" />
+            <!-- 多选态右侧换成勾选圈，平时还是进编辑页的箭头 -->
+            <span
+              v-if="selectMode"
+              class="pick-dot"
+              :class="{ 'is-on': selectedIds.has(item.id) }"
+              aria-hidden="true"
+            >
+              <svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-11" /></svg>
+            </span>
+            <span v-else class="chev" aria-hidden="true" />
           </div>
 
           <!-- 有到期日才画进度条；起点依次取生产日期 → 添加日期 → 入库日。
@@ -395,23 +491,42 @@ function dueClass(item: Item): string {
             :start="item.produced_on || item.added_on || item.created_at.slice(0, 10)"
             :expire="item.expire_on"
           />
-        </RouterLink>
+        </component>
       </li>
     </ul>
 
+    <!-- 多选操作条：全选 / 已选数 / 批量删除，位置对齐撤销条（底栏上方） -->
+    <div v-if="selectMode" class="pick-bar" role="toolbar" aria-label="批量操作">
+      <button class="btn btn-ghost" type="button" @click="toggleAll">
+        {{ isAllSelected ? '全不选' : '全选' }}
+      </button>
+      <span class="pick-count">已选 {{ selectedIds.size }} 件</span>
+      <button
+        class="btn btn-danger"
+        type="button"
+        :disabled="!selectedIds.size || deleting"
+        @click="deleteSelected"
+      >
+        {{ deleting ? '删除中…' : '删除' }}
+      </button>
+    </div>
+
     <!-- 快捷出库的撤销条：压在底部导航上方，5 秒后自己消失 -->
-    <div v-if="lastOut" class="undo-bar undo-bar-quick" role="status" aria-live="polite">
+    <div v-if="!selectMode && lastOut" class="undo-bar undo-bar-quick" role="status" aria-live="polite">
       <span class="undo-text">{{ lastOut.text }}</span>
       <button class="undo-btn" type="button" @click="undoQuickOut">
         撤销（{{ lastOut.left }}）
       </button>
     </div>
-    <div v-else-if="actionError" class="undo-bar undo-bar-quick undo-bar-error" role="status">
+    <div v-else-if="!selectMode && actionError" class="undo-bar undo-bar-quick undo-bar-error" role="status">
       <span class="undo-text">{{ actionError }}</span>
+    </div>
+    <div v-else-if="notice" class="undo-bar undo-bar-quick" role="status" aria-live="polite">
+      <span class="undo-text">{{ notice }}</span>
     </div>
 
     <button
-      v-if="!lastOut && !actionError"
+      v-if="!selectMode && !lastOut && !actionError"
       class="fab"
       type="button"
       aria-label="录入"

@@ -374,8 +374,10 @@ function onNameInput() {
   }, 250)
 }
 
-/** 选中联想项：补齐大概率相同的属性；日期数量不动，这一批的日期得自己填 */
+/** 选中联想项：名称整条补上（打「薯片」选中后就是「PB薯片」），
+ * 再补齐大概率相同的属性；日期数量不动，这一批的日期得自己填 */
 function pickSuggest(s: SkuSuggest) {
+  form.name = s.name
   form.category = s.category
   form.unit = s.unit || '件'
   form.location = s.location
@@ -383,7 +385,7 @@ function pickSuggest(s: SkuSuggest) {
   form.ingredient_id = s.ingredient_id
   suggests.value = []
   suggestOpen.value = false
-  hint.value = `已按「${s.name}」补好单位位置这些，核对一下日期`
+  hint.value = `已按「${s.name}」补好名称和位置这些，核对一下日期`
 }
 
 onMounted(() => {

@@ -2711,6 +2711,79 @@ a {
   opacity: 0.6;
 }
 
+/* 页头右侧的动作组：多选 / 商品库并排 */
+.head-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.head-actions .head-link {
+  /* button 复用 head-link 外观：重置浏览器默认件 */
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+/* 多选态的清单卡片：点卡片是切换选中，不是跳编辑页 */
+.item-card.is-picking {
+  cursor: pointer;
+}
+
+.pick-dot {
+  flex: 0 0 auto;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--separator);
+  color: transparent;
+}
+
+.pick-dot.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.pick-dot svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 多选操作条：贴在底部导航上方，和撤销条同位 */
+.pick-bar {
+  position: fixed;
+  right: 16px;
+  bottom: calc(66px + env(safe-area-inset-bottom));
+  left: 16px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 9px 10px 9px 16px;
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.pick-count {
+  flex: 1;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+
 /* 商品码：等宽字体 + 字距，念出来、抄下来都不会看错 */
 .code-chip {
   font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
