@@ -92,6 +92,39 @@ function msg(e: unknown, fallback: string): string {
 }
 
 /**
+ * 「全部」这几行到底算不算选中。
+ *
+ * 分组和食材在 store 里是互斥的同一维度，点「全部」和点「全部食材」落到的是
+ * 同一个状态（都没有筛选）——纯按状态判断必然两行同时亮，这就是老 bug；
+ * 反过来把它们一律排除高亮，点起来又像点不动的死按钮。
+ *
+ * 所以记一下「无筛选这个状态归哪一行」：只做视觉归属，不参与任何请求参数。
+ * 点某一具体分组 / 食材 / 标签 / 品牌时归零，回到各页顶部的「全部 / 全部商品」。
+ */
+type AllRow = 'home' | 'ingredient' | 'sku' | 'brand'
+const allRow = ref<AllRow>('home')
+
+function pickAllHome() {
+  allRow.value = 'home'
+  void pick(null)
+}
+
+async function pickAllIngredient() {
+  allRow.value = 'ingredient'
+  await pickIngredient(null)
+}
+
+function pickAllSku() {
+  allRow.value = 'sku'
+  pickTag(null)
+}
+
+function pickAllBrand() {
+  allRow.value = 'brand'
+  pickBrand(null)
+}
+
+/**
  * 选一个分组。分组只作用于清单页。
  *
  * 如果当前在扫码/商品库/统计页，必须跳回首页——否则只是 store 里换了分组，
@@ -99,6 +132,8 @@ function msg(e: unknown, fallback: string): string {
  * 这种情况下先只记状态（sync=false），跳过去后由 HomeView 统一拉数据。
  */
 async function pick(key: GroupKey) {
+  // 选了具体分组就不再是「全部」状态，视觉归属交回顶部「全部」
+  allRow.value = 'home'
   if (route.path !== '/') {
     await store.setGroup(key, false)
     void router.push('/')
@@ -115,6 +150,7 @@ async function pick(key: GroupKey) {
  * 它会 watch activeTag 自己拉数据。URL 的 ?tag= 也由那个页面同步。
  */
 function pickTag(id: number | null) {
+  if (id !== null) allRow.value = 'sku'
   store.setTag(id)
   // 标签和品牌都筛商品库，两个一起用等于求交集，通常直接空列表。
   // 换筛选维度时把另一个清掉。
@@ -131,6 +167,7 @@ function pickTag(id: number | null) {
  * 选一个品牌。和 pickTag 镜像：只改状态 + 改 URL，列表由商品库页读 URL 后自己拉。
  */
 function pickBrand(id: number | null) {
+  if (id !== null) allRow.value = 'sku'
   store.setBrand(id)
   store.setTag(null)
   const query = id === null ? {} : { brand: String(id) }
@@ -144,6 +181,7 @@ function pickBrand(id: number | null) {
  * 选食材时 store 会清掉 activeGroup，选分组时反过来，避免交集空表。
  */
 async function pickIngredient(key: GroupKey) {
+  if (key !== null) allRow.value = 'home'
   if (route.path !== '/') {
     await store.setIngredient(key, false)
     void router.push('/')
@@ -158,6 +196,7 @@ async function pickIngredient(key: GroupKey) {
  * 顺手把这一组展开——收起状态下点标题却看不到内容，会以为是没筛上。
  */
 async function pickIngredientKind(key: string) {
+  allRow.value = 'home'
   collapsedKinds.value[key] = false
   if (route.path !== '/') {
     await store.setIngredientKind(key, false)
@@ -423,9 +462,10 @@ async function confirmDeleteTag() {
             activeGroup === null &&
             activeIngredient === null &&
             activeIngredientKind === null &&
+            allRow !== 'ingredient' &&
             route.path === '/',
         }"
-        @click="pick(null)"
+        @click="pickAllHome()"
       >
         <span class="side-name">全部</span>
         <span class="side-count">{{ activeTotal }}</span>
@@ -507,9 +547,9 @@ async function confirmDeleteTag() {
         class="side-item"
         type="button"
         :class="{
-          'is-active': activeTag === null && activeBrand === null && route.path === '/skus',
+          'is-active': activeTag === null && activeBrand === null && allRow !== 'brand' && route.path === '/skus',
         }"
-        @click="pickTag(null)"
+        @click="pickAllSku()"
       >
         <span class="side-name">全部商品</span>
         <span class="side-count">{{ skuTotal }}</span>
@@ -568,12 +608,16 @@ async function confirmDeleteTag() {
       </div>
 
       <nav class="side-nav">
-        <!-- 同「全部食材」：标签和品牌互斥，无筛时「全部商品」已经表达状态，
-             这行只做复位入口，不再重复高亮。 -->
+        <!-- 品牌段的「全部品牌」是正经单选项：点它就选中它，
+             顶部「全部商品」自动让位（allRow 记着归属），全栏始终只亮一行。 -->
         <button
           class="side-item"
           type="button"
-          @click="pickBrand(null)"
+          :class="{
+            'is-active':
+              activeBrand === null && activeTag === null && allRow === 'brand' && route.path === '/skus',
+          }"
+          @click="pickAllBrand()"
         >
           <span class="side-name">全部品牌</span>
           <span class="side-count">{{ skuTotal }}</span>
@@ -603,13 +647,20 @@ async function confirmDeleteTag() {
       </div>
 
       <nav class="side-nav">
-        <!-- 「全部食材」不参与高亮：分组和食材互斥（store 里互相清空），
-             完全没筛时顶部「全部」已经亮着，这里再亮就成了两行同时选中；
-             点它 = 完整复位，复位后的状态由顶部「全部」表达。 -->
+        <!-- 「全部食材」是正经单选项：点它就选中它，顶部「全部」自动让位。
+             全栏永远只有一行高亮，不会两行同亮，也不会点了没反应。 -->
         <button
           class="side-item"
           type="button"
-          @click="pickIngredient(null)"
+          :class="{
+            'is-active':
+              activeIngredient === null &&
+              activeIngredientKind === null &&
+              activeGroup === null &&
+              allRow === 'ingredient' &&
+              route.path === '/',
+          }"
+          @click="pickAllIngredient()"
         >
           <span class="side-name">全部食材</span>
           <span class="side-count">{{ activeTotal }}</span>
