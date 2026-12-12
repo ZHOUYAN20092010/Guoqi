@@ -568,13 +568,11 @@ async function confirmDeleteTag() {
       </div>
 
       <nav class="side-nav">
+        <!-- 同「全部食材」：标签和品牌互斥，无筛时「全部商品」已经表达状态，
+             这行只做复位入口，不再重复高亮。 -->
         <button
           class="side-item"
           type="button"
-          :class="{
-            'is-active':
-              activeBrand === null && activeTag === null && route.path === '/skus',
-          }"
           @click="pickBrand(null)"
         >
           <span class="side-name">全部品牌</span>
@@ -605,16 +603,12 @@ async function confirmDeleteTag() {
       </div>
 
       <nav class="side-nav">
+        <!-- 「全部食材」不参与高亮：分组和食材互斥（store 里互相清空），
+             完全没筛时顶部「全部」已经亮着，这里再亮就成了两行同时选中；
+             点它 = 完整复位，复位后的状态由顶部「全部」表达。 -->
         <button
           class="side-item"
           type="button"
-          :class="{
-            'is-active':
-              activeIngredient === null &&
-              activeIngredientKind === null &&
-              activeGroup === null &&
-              route.path === '/',
-          }"
           @click="pickIngredient(null)"
         >
           <span class="side-name">全部食材</span>
