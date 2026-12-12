@@ -1,5 +1,5 @@
-name: 保质期管家
-version: "0.1.23"
+name: 仓鼠囤
+version: "0.1.24"
 slug: expiry_keeper_v2
 description: 食物与物品保质期管理（Vue 3 PWA + aiohttp + SQLite）
 arch:
@@ -44,4 +44,4 @@ ingress_port: 8100
 # 下面两行在 Supervisor 2026.11 上不生效（info 里不返回这两个字段），
 # 侧栏图标/标题会退回加载项默认值。留着是为了兼容老版本，别指望改了就有变化。
 panel_icon: mdi:food-apple-outline
-panel_title: 保质期
+panel_title: 仓鼠囤

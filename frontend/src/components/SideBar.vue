@@ -421,7 +421,7 @@ async function confirmDeleteTag() {
 <template>
   <aside class="app-side" :class="{ 'is-open': open }">
     <div class="side-head">
-      <span class="side-brand">保质期管家</span>
+      <span class="side-brand">仓鼠囤</span>
       <button class="side-close" type="button" aria-label="收起侧栏" @click="emit('close')">
         ×
       </button>

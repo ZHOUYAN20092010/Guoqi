@@ -108,7 +108,7 @@ const router = createRouter({
 
 router.afterEach((to) => {
   const title = to.meta.title as string | undefined
-  document.title = title ? `${title} · 保质期管家` : '保质期管家'
+  document.title = title ? `${title} · 仓鼠囤` : '仓鼠囤'
 })
 
 export default router

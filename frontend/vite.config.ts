@@ -20,8 +20,8 @@ export default defineConfig({
       // 旧的离线缓存会全部失效，还会和 HA 自己的缓存打架。
       injectRegister: false,
       manifest: {
-        name: '保质期管家',
-        short_name: '保质期',
+        name: '仓鼠囤',
+        short_name: '仓鼠囤',
         description: '食物与物品保质期管理',
         lang: 'zh-CN',
         theme_color: '#0f172a',
