@@ -3447,6 +3447,51 @@ a {
   margin-bottom: 0;
 }
 
+/* 未建档条码卡片：新建按钮 + 第三方识别按钮纵向排 */
+.missing-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+/* 第三方条码识别按钮（components/BarcodeLookup.vue） */
+.barcode-lookup {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.barcode-lookup .btn-block {
+  width: 100%;
+}
+
+.barcode-lookup-hint {
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.barcode-lookup-msg {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.barcode-lookup-msg.is-ok {
+  color: var(--green-text);
+}
+
+.barcode-lookup-msg.is-error {
+  color: var(--red-text);
+}
+
+.code-chip-empty {
+  color: var(--text-3);
+}
+
 /* ---------- 扫码后的库存面板 ---------- */
 
 .stock-card {

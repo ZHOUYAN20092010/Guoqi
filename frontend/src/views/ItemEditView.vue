@@ -2,7 +2,7 @@
   录入 / 编辑页（同一个组件，两种模式）。
 
   路由：
-  - /item/new            新建；支持 ?barcode=xxx，进来先查本地历史自动回填
+  - /item/new            新建；支持 ?barcode=xxx，进来先按统一 SKU / 本地历史自动回填
   - /item/:id            编辑；数据来自 GET /api/items/{id}
 
   【为什么新建和编辑合在一起】
@@ -33,8 +33,9 @@ import { api } from '@/api/client'
 import { dateStr, daysLeft, expireProgress, quickDates, unitOptions } from '@/data/options'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useItemsStore } from '@/stores/items'
-import type { Item, ItemStatus } from '@/types'
+import type { BarcodeLookupResult, Item, ItemStatus } from '@/types'
 
+import BarcodeLookup from '@/components/BarcodeLookup.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import ExpireBar from '@/components/ExpireBar.vue'
 import OptionPicker from '@/components/OptionPicker.vue'
@@ -312,8 +313,9 @@ async function loadItem(id: number) {
 }
 
 /**
- * 扫码进来时的回填：先查本地历史，同一件商品第二次扫就自动填好。
- * 查不到不报错——用户照样可以手填，只是少了点便利。
+ * 扫码进来时的回填：先按统一 SKU 找（同一个条码在扫码页和手机录入里是同一档），
+ * 再退回本地历史条码。查不到不报错——用户照样可以手填，
+ * 保存时后端会按条码顺手建商品档案。
  */
 async function prefillByBarcode(barcode: string) {
   form.barcode = barcode
@@ -327,14 +329,17 @@ async function prefillByBarcode(barcode: string) {
       location?: string
     }>(`/api/lookup?barcode=${encodeURIComponent(barcode)}`)
 
-    if (found.source === 'local') {
+    if (found.source === 'sku' || found.source === 'local') {
       form.name = found.name ?? ''
       form.category = found.category ?? ''
       form.unit = found.unit || '件'
       form.location = found.location ?? ''
-      hint.value = '已按历史记录填好，核对一下到期日'
+      hint.value =
+        found.source === 'sku'
+          ? '已按商品条码找到档案，核对一下到期日'
+          : '已按历史记录填好，核对一下到期日'
     } else {
-      hint.value = '这个条码还没有历史记录，填一下名称和到期日'
+      hint.value = '这个条码还没有记录，填一下名称和到期日；保存后会按条码建商品档案'
     }
   } catch {
     hint.value = '回填失败，手动填也可以'
@@ -342,6 +347,16 @@ async function prefillByBarcode(barcode: string) {
     // 扫码带过来的名字 / 分类算预填，不该一进页面就提示「有未保存修改」
     guard.markClean()
   }
+}
+
+/** 第三方识别成功：把识别到的名称 / 品类 / 单位填进表单，数量日期不动 */
+function onBarcodeLookupResult(res: BarcodeLookupResult) {
+  const item = res.item
+  if (!item) return
+  if (item.name) form.name = item.name
+  if (item.category) form.category = item.category
+  if (item.unit) form.unit = item.unit
+  hint.value = `已通过${res.provider_label || '第三方'}识别填入商品信息，核对一下到期日`
 }
 
 // ---------------------------------------------------------------------------
@@ -853,10 +868,20 @@ function goBack() {
 
       <section class="form-section">
         <details class="form-group field-more" :open="barcodeOpen">
-          <summary>条码</summary>
-          <label class="field">
-            <input v-model="form.barcode" type="text" inputmode="numeric" placeholder="可留空" />
-          </label>
+          <summary>商品条码</summary>
+          <div class="field">
+            <input
+              v-model="form.barcode"
+              type="text"
+              maxlength="32"
+              inputmode="numeric"
+              placeholder="包装上的条码，可留空"
+            />
+            <span class="field-hint">
+              保存时按条码归到同一个商品档案；没有条码的散装商品可以留空
+            </span>
+            <BarcodeLookup :barcode="form.barcode" @result="onBarcodeLookupResult" />
+          </div>
         </details>
       </section>
 

@@ -1,8 +1,8 @@
 <!--
   商品库：手动填写的商品档案列表。
 
-  一个商品档案 = 一份可复用的资料（名称、单位、分类、位置、保质期天数）+ 一个商品码。
-  扫码页靠这个码找到档案，再 +1 / -1 加减库存。
+  一个商品档案 = 一份可复用的资料（名称、单位、分类、位置、保质期天数）+ 一个包装条码。
+  扫码页扫包装条码就能找到档案，再 +1 / -1 加减库存；手机录入同一个条码也会归到这一档。
 
   【数据来源】GET /api/skus，后端已经把在库数量、批次数、最近到期日、最近一批的起点、标签算好带出来，
              这里不做二次请求，也不在前端重算库存——口径只留一份。
@@ -291,7 +291,7 @@ async function applyTag(tag: Tag) {
         <input
           v-model="keyword"
           type="search"
-          placeholder="搜索名称、商品码或位置"
+          placeholder="搜索名称、条码或位置"
           aria-label="搜索商品"
           @keyup.enter="load"
         />
@@ -329,7 +329,7 @@ async function applyTag(tag: Tag) {
           在商品档案里给它加上「{{ activeTagName }}」标签，就会出现在这里
         </template>
         <template v-else>
-          先建一个商品档案，它会得到一个专属商品码，之后扫码就能直接入库出库
+          先建一个商品档案，填上包装条码，之后手机录入和扫码都会归到同一个 SKU
         </template>
       </p>
       <RouterLink
@@ -371,7 +371,8 @@ async function applyTag(tag: Tag) {
             <div class="item-main">
               <p class="item-name">{{ s.name }}</p>
               <p class="item-meta">
-                <span class="code-chip">{{ s.code }}</span>
+                <span v-if="s.code" class="code-chip">{{ s.code }}</span>
+                <span v-else class="code-chip code-chip-empty">未填条码</span>
                 <span
                   v-if="s.brand"
                   class="brand-chip"

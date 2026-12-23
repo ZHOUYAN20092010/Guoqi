@@ -1,5 +1,6 @@
 <!--
-  标签打印页：把商品码排成 A4 贴纸，剪下来贴在保鲜盒/袋子上。
+  【标签打印】只打印带包装条码的商品，把条码排成 A4 贴纸，剪下来贴在保鲜盒/袋子上。
+  没有条码的商品（code 为空）不能生成二维码，不在这个列表里出现。
 
   【为什么单独一页】打印要的是「一整张纸的排版」，跟 App 的卡片布局完全是两套东西：
   屏幕上用 2~3 列的预览，打印时切到 mm 单位、去掉所有导航。
@@ -37,7 +38,9 @@ const allPicked = computed(
 
 onMounted(async () => {
   try {
-    skus.value = await api.get<Sku[]>('/api/skus')
+    const list = await api.get<Sku[]>('/api/skus')
+    // 只有填了包装条码的商品才能生成二维码；没条码的档案不打标签
+    skus.value = list.filter((s) => Boolean(s.code))
     // 默认全选：这个页面最常见的用法就是「把所有码一次打出来」
     picked.value = skus.value.map((s) => s.id)
   } catch (e) {
@@ -113,9 +116,9 @@ function print() {
 
     <template v-else>
       <div v-if="!skus.length" class="empty">
-        <p class="empty-title">商品库还是空的</p>
+        <p class="empty-title">还没有带条码的商品</p>
         <p class="empty-hint">
-          先去 <RouterLink class="link" to="/sku/new">新建商品</RouterLink>，有了商品码才能打印
+          先去 <RouterLink class="link" to="/sku/new">新建商品</RouterLink>，填上包装条码后才能打印
         </p>
       </div>
 

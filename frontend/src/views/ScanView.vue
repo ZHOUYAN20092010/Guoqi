@@ -1,12 +1,13 @@
 <!--
-  扫码页：扫商品码 -> 看到库存 -> 一键入库 / 出库。
+  扫码页：扫商品条码 -> 看到库存 -> 一键入库 / 出库。
 
-  这里的"码"不是包装上的商品条码，而是本应用给每个商品档案生成的码
-  （默认 GQ-XXXX，也可以自己指定）。包装条码只用来查商品库，
-  查不到就什么也填不了；自建码则完全由自己控制，永远查得到。
+  统一 SKU：包装上的商品条码（EAN/UPC 等）就是 SKU 的唯一标识，
+  不再有 GQ-XXXX 自建码；手机录入带同一个条码也会归到同一个商品档案。
 
   流程：识别到文本 -> GET /api/skus/code/{code} -> 显示库存
         -> POST /api/skus/{id}/stock {delta: 1 | -1}
+  扫到没建档的条码：可以直接用这个条码新建商品，也可以点「第三方识别」
+  让外部服务补全商品名称（provider 接口见 backend/barcode_api.py）。
 
   【没有摄像头怎么办】手动输入框兜底（http 局域网下浏览器不给摄像头权限）。
   【识别率】html5-qrcode 只认条码/二维码，不认字，所以不要拿它当 OCR 用。
@@ -18,7 +19,9 @@ import type { Html5Qrcode } from 'html5-qrcode'
 
 import { ApiError, api } from '@/api/client'
 import { daysLeft } from '@/data/options'
-import type { Sku, StockResult } from '@/types'
+import type { BarcodeLookupResult, Sku, StockResult } from '@/types'
+
+import BarcodeLookup from '@/components/BarcodeLookup.vue'
 
 const router = useRouter()
 
@@ -91,7 +94,7 @@ async function handleCode(text: string) {
 async function lookup(raw: string) {
   const code = raw.trim().toUpperCase()
   if (!code) {
-    error.value = '先扫码，或手动输入商品码'
+    error.value = '先扫码，或手动输入商品条码'
     return
   }
   looking.value = true
@@ -165,6 +168,18 @@ const dueClass = computed(() => {
 function createFromCode() {
   void router.push({ path: '/sku/new', query: { code: missingCode.value } })
 }
+
+/** 第三方识别成功：带着条码和识别出的资料去新建商品页，用户核对后保存 */
+function onThirdPartyResult(res: BarcodeLookupResult) {
+  const item = res.item
+  if (!item) return
+  const query: Record<string, string> = { code: missingCode.value }
+  if (item.name) query.name = item.name
+  if (item.category) query.category = item.category
+  if (item.unit) query.unit = item.unit
+  if (item.brand) query.brand = item.brand
+  void router.push({ path: '/sku/new', query })
+}
 </script>
 
 <template>
@@ -172,7 +187,7 @@ function createFromCode() {
     <header class="page-head">
       <div>
         <h1 class="title">扫码</h1>
-        <p class="subtitle">扫商品码，入库或出库</p>
+        <p class="subtitle">扫商品条码，入库或出库</p>
       </div>
       <RouterLink class="head-link" to="/skus">商品库</RouterLink>
     </header>
@@ -221,14 +236,17 @@ function createFromCode() {
       </div>
     </div>
 
-    <!-- 扫到了码，但商品库没这个码 -->
+    <!-- 扫到了码，但商品库没这个条码 -->
     <div v-else-if="missingCode" class="card stock-card">
       <p class="item-name">{{ missingCode }}</p>
-      <p class="stock-due is-warn">商品库里还没有这个码，先建一个档案就能用了</p>
-      <div class="stock-actions">
+      <p class="stock-due is-warn">
+        商品库里还没有这个条码，可以直接用它建档，或让第三方识别补全商品信息
+      </p>
+      <div class="missing-actions">
         <button class="btn btn-primary btn-block" type="button" @click="createFromCode">
           用这个码新建商品
         </button>
+        <BarcodeLookup :barcode="missingCode" block @result="onThirdPartyResult" />
       </div>
       <div class="stock-links">
         <button class="link link-btn" type="button" @click="start">重新扫码</button>
@@ -244,8 +262,8 @@ function createFromCode() {
             <path d="M4 12h16" />
           </svg>
         </div>
-        <p class="empty-title">对准商品码</p>
-        <p class="empty-hint">扫一次入库 +1，再扫一次出库 −1</p>
+        <p class="empty-title">对准商品条码</p>
+        <p class="empty-hint">扫包装上的条码，入库 +1 / 出库 −1</p>
         <button class="btn btn-primary btn-block" type="button" :disabled="looking" @click="start">
           {{ looking ? '查询中…' : '开始扫码' }}
         </button>
@@ -265,15 +283,15 @@ function createFromCode() {
             v-model="manual"
             type="text"
             autocapitalize="characters"
-            placeholder="手动输入商品码，如 GQ-7K3M"
-            aria-label="商品码"
+            placeholder="手动输入商品条码，如 6901234567890"
+            aria-label="商品条码"
           />
         </label>
         <button class="btn btn-ghost" type="submit" :disabled="looking">查询</button>
       </form>
 
       <p class="hint">
-        商品码在「商品库」里每个商品档案上，可以自己指定成好记的（如 MILK）。
+        扫包装上的商品条码（如 690 开头的 EAN 码），同一个条码在手机录入和扫码入库时会归到同一个商品。
         摄像头只在 HTTPS 或 localhost 下可用，局域网 http 访问时请用上面的手动输入。
       </p>
     </template>

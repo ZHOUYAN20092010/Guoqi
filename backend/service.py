@@ -26,6 +26,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import barcode_api
 import db
 import repository
 from errors import ApiError
@@ -189,6 +190,9 @@ def _clean(payload: Any, *, partial: bool) -> dict[str, Any]:
             if status not in ALLOWED_STATUS:
                 raise ApiError(400, f"status 只能是 {sorted(ALLOWED_STATUS)}")
             data[col] = status
+        elif col == "barcode":
+            # 商品条码是 SKU 的统一标识：统一大写、去空格，空值表示没有条码
+            data[col] = _normalize_code(value)
         else:
             data[col] = str(value or "").strip()
 
@@ -331,14 +335,15 @@ def get_item(cfg: Any, item_id: int) -> dict[str, Any]:
 
 def create_item(cfg: Any, payload: Any) -> dict[str, Any]:
     """
-    新建。返回落库后的完整记录（带 id 和时间戳）。
+    新建物品批次。返回落库后的完整记录（带 id 和时间戳）。
 
-    【同名自动合并】商品录入走的是这条路径，以前每录一次都是一条散装 item
-    （sku_id=0），同名商品在商品库里看不成一档，编辑页也只有孤零零一批。
-    现在按名称精确匹配商品档案：
-    - 命中已有档案 → 这条 item 挂到它的 sku_id 下，成为该商品的新一批；
-    - 没有档案 → 顺手建一个同名档案，再挂上去。
-    这样每次录入各算一批、日期各自独立，商品档案页就能把批次列全。
+    【统一 SKU：包装条码就是 SKU 的唯一标识，不再自动生成自建码】
+    商品录入和扫码走同一套归并规则：
+    - 带了商品条码：先按条码找 SKU（含老数据里批次上记过的条码别名）；
+      命中就挂到它下面；没有就建一个 code=条码 的新档案。
+    - 没带条码：按名称精确匹配已有档案；命中就挂过去，没有就建一个
+      code 为空的档案（没有条码的商品也能分组，只是不能扫码定位）。
+    同名但条码不同的商品不会被合并到同一个 SKU——条码优先。
     只在「手工录入没指定 sku_id」时归并；扫码入库本来就带档案，不重复建。
     """
     data = _clean(payload, partial=False)
@@ -355,19 +360,39 @@ def create_item(cfg: Any, payload: Any) -> dict[str, Any]:
 
     with db.connect(cfg.db_path) as conn:
         # 只有散装录入（sku_id=0）才尝试归并，避免覆盖调用方显式指定的档案
-        if int(data.get("sku_id") or 0) == 0 and str(data.get("name") or ""):
-            name = str(data["name"])
-            sku = repository.find_sku_by_name(conn, name)
-            # 历史同名散装条目一并归到这档，各算一批——这样老数据也能在
-            # 编辑页看到「同商品的其它批次」，不会只有新录入的才成组。
-            # 必须在 insert_item 之前做，否则新条目已是 sku_id>0，不会被这条 UPDATE 碰到。
+        if int(data.get("sku_id") or 0) == 0:
+            name = str(data.get("name") or "")
+            barcode = str(data.get("barcode") or "")
+            sku = _find_sku_by_barcode(conn, barcode) if barcode else None
+
+            if sku is None and name:
+                by_name = repository.find_sku_by_name(conn, name)
+                if by_name is not None:
+                    existing_code = str(by_name.get("code") or "").strip()
+                    # 同名且：没填条码 / 老档案还没绑条码 / 条码一致 → 才归并；
+                    # 同名但条码不同说明是不同规格，按条码另建档案。
+                    if not barcode or not existing_code or existing_code == barcode:
+                        sku = by_name
+                        if barcode and not existing_code:
+                            repository.set_sku_code(conn, int(sku["id"]), barcode, stamp)
+                            sku["code"] = barcode
+
             if sku is not None:
-                repository.attach_same_name_items(conn, name, int(sku["id"]))
-            if sku is None:
-                # 顺手建一个同名档案：继承这次录入的品类/单位/位置/食材/分组，
-                # 保质期留 0——录入时到期日已经明确，不需要档案再推算。
+                sku_id = int(sku["id"])
+                data["sku_id"] = sku_id
+                if name:
+                    repository.attach_same_name_items(conn, name, sku_id)
+                if barcode:
+                    repository.attach_same_barcode_items(conn, barcode, sku_id)
+                # 批次上也记一份条码，清单搜索和历史 lookup 都能用
+                if not data.get("barcode") and sku.get("code"):
+                    data["barcode"] = str(sku["code"])
+            else:
+                # 顺手建一个档案：条码就是它的 code（没有条码就留空，绝不生成自建码）；
+                # 继承这次录入的品类/单位/位置/食材/分组，保质期留 0——
+                # 录入时到期日已经明确，不需要档案再推算。
                 sku_data = {
-                    "code": _new_code(conn),
+                    "code": barcode,
                     "name": name,
                     "category": str(data.get("category") or ""),
                     "ingredient_id": int(data.get("ingredient_id") or 0),
@@ -382,9 +407,10 @@ def create_item(cfg: Any, payload: Any) -> dict[str, Any]:
                     "updated_at": stamp,
                 }
                 data["sku_id"] = repository.insert_sku(conn, sku_data)
-                repository.attach_same_name_items(conn, name, int(data["sku_id"]))
-            else:
-                data["sku_id"] = int(sku["id"])
+                if name:
+                    repository.attach_same_name_items(conn, name, int(data["sku_id"]))
+                if barcode:
+                    repository.attach_same_barcode_items(conn, barcode, int(data["sku_id"]))
 
         item_id = repository.insert_item(conn, data)
         created = repository.get_item(conn, item_id)
@@ -683,30 +709,26 @@ def delete_group(cfg: Any, group_id: int) -> dict[str, int]:
 # 商品（skus）是「这个牌子的奶长什么样」的档案，长期存在、可复用。
 # 扫码 +1 一次，就是按档案新建一条条目；扫码 -1 一次，就是按先到期先出扣掉一条。
 #
-# 码的规则：默认自动生成 GQ-XXXX，用户也可以自己指定有意义的（如 MILK）。
-# 字符集去掉了 0/O、1/I/L 这些念出来会搞混的字符，方便口头报码。
+# 统一 SKU：包装条码就是 SKU 的唯一标识，不再自动生成 GQ-XXXX 自建码。
+# 有包装条码就用条码（EAN-13 / UPC / Code128 等，统一大写去空格）；
+# 没有条码的商品（散装、自制）允许 code 为空，只是不能扫码定位。
+# 老数据里已经存在的 GQ-XXXX / 自定义码继续有效，并可按批次上的条码别名反查。
 
-SKU_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,15}$")
-CODE_PREFIX = "GQ-"
-CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+SKU_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
 
 
-def _new_code(conn: Any) -> str:
-    """生成一个没被占用的商品码。32^4 ≈ 100 万种，家庭场景基本不会撞。"""
-    for _ in range(20):
-        code = CODE_PREFIX + "".join(secrets.choice(CODE_ALPHABET) for _ in range(4))
-        if not repository.any_sku_code(conn, code):
-            return code
-    raise ApiError(500, "生成商品码失败，请重试")
+def _upper_code(raw: Any) -> str:
+    """条码查询用的宽松归一化：去空格、转大写，不做格式校验。"""
+    return str(raw or "").strip().upper().replace(" ", "")
 
 
 def _normalize_code(raw: Any) -> str:
-    """统一大写、去空格。手输时用户可能敲小写或带空格。"""
-    code = str(raw or "").strip().upper().replace(" ", "")
+    """统一大写、去空格。空值返回空串（表示这件商品没有条码）。"""
+    code = _upper_code(raw)
     if not code:
         return ""
     if not SKU_CODE_RE.match(code):
-        raise ApiError(400, "商品码只能是 2~16 位字母、数字或短横线")
+        raise ApiError(400, "商品条码只能是 2~32 位字母、数字或短横线")
     return code
 
 
@@ -799,6 +821,19 @@ def get_sku(cfg: Any, sku_id: int, all_batches: bool = False) -> dict[str, Any]:
     return row
 
 
+def _find_sku_by_barcode(conn: Any, code: str) -> dict[str, Any] | None:
+    """
+    统一按条码找 SKU：
+    1. 先匹配 skus.code（新数据的 SKU 标识就是包装条码）；
+    2. 老数据里 SKU 还是 GQ-XXXX 自建码、但批次上记过包装条码的，
+       按 items.barcode 反查它挂的 SKU——扫码和手机录入都能落到同一档。
+    """
+    row = repository.get_sku_by_code(conn, code)
+    if row is not None:
+        return row
+    return repository.get_sku_by_item_barcode(conn, code)
+
+
 def find_sku_by_code(cfg: Any, raw_code: str) -> dict[str, Any]:
     """
     扫码定位入口。返回商品 + 在库批次（按先到期先出排好），
@@ -806,11 +841,11 @@ def find_sku_by_code(cfg: Any, raw_code: str) -> dict[str, Any]:
     """
     code = _normalize_code(raw_code)
     if not code:
-        raise ApiError(400, "缺少商品码")
+        raise ApiError(400, "缺少商品条码")
     with db.connect(cfg.db_path) as conn:
-        row = repository.get_sku_by_code(conn, code)
+        row = _find_sku_by_barcode(conn, code)
         if row is None:
-            raise ApiError(404, f"没有这个商品码：{code}")
+            raise ApiError(404, f"没有这个商品条码：{code}")
         row["items"] = repository.sku_batches(conn, int(row["id"]))
     return row
 
@@ -862,7 +897,11 @@ def _resolve_tag_ids(conn: Any, names: list[str], stamp: str) -> list[int]:
 
 
 def create_sku(cfg: Any, payload: Any) -> dict[str, Any]:
-    """新建商品档案。不传码就自动生成；tags 里的新名字会自动建成标签。"""
+    """
+    新建商品档案。code 就是包装条码，不再自动生成自建码；
+    不传或传空表示这个商品没有条码（仍可手动入库、挂标签）。
+    tags 里的新名字会自动建成标签。
+    """
     data = _clean_sku(payload, partial=False)
     tags = _clean_tags(payload)
     stamp = now_str()
@@ -870,11 +909,8 @@ def create_sku(cfg: Any, payload: Any) -> dict[str, Any]:
     data["updated_at"] = stamp
 
     with db.connect(cfg.db_path) as conn:
-        if data["code"]:
-            if repository.find_sku_by_code(conn, data["code"]) is not None:
-                raise ApiError(400, "这个商品码已被占用")
-        else:
-            data["code"] = _new_code(conn)
+        if data.get("code") and repository.find_sku_by_code(conn, data["code"]) is not None:
+            raise ApiError(400, "这个商品条码已被占用")
         sku_id = repository.insert_sku(conn, data)
         if tags:
             repository.set_sku_tags(conn, sku_id, _resolve_tag_ids(conn, tags, stamp))
@@ -902,9 +938,9 @@ def update_sku(cfg: Any, sku_id: int, payload: Any) -> dict[str, Any]:
             raise ApiError(404, "商品不存在")
         if data.get("code"):
             if repository.find_sku_by_code(conn, data["code"], exclude_id=sku_id) is not None:
-                raise ApiError(400, "这个商品码已被占用")
+                raise ApiError(400, "这个商品条码已被占用")
         else:
-            # 传了空码等于不改，别把码清掉——码是扫码的唯一入口
+            # 传了空码等于不改，别把条码清掉——条码是扫码定位的唯一入口
             data.pop("code", None)
         stamp = now_str()
         merged = {**existing, **data, "updated_at": stamp}
@@ -1999,7 +2035,8 @@ def adjust_stock(cfg: Any, sku_id: int, payload: Any) -> dict[str, Any]:
                 conn,
                 {
                     "name": sku["name"],
-                    "barcode": "",
+                    # 批次上也带一份条码，统一 SKU 后它与 skus.code 一致
+                    "barcode": str(sku.get("code") or ""),
                     "sku_id": int(sku["id"]),
                     "category": sku["category"],
                     "ingredient_id": int(sku.get("ingredient_id") or 0),
@@ -2907,7 +2944,8 @@ def _import_sku_rows(raw_skus: Any) -> list[dict[str, Any]]:
         except ApiError as exc:
             raise ApiError(400, f"第 {index + 1} 个商品有问题：{exc.message}") from exc
         if not data.get("code"):
-            raise ApiError(400, f"第 {index + 1} 个商品缺少商品码")
+            # 统一 SKU 后没有自建码：归档旧备份时也允许没有条码的商品
+            data["code"] = ""
         try:
             sku_id = int(raw.get("id") or 0)
         except (TypeError, ValueError) as exc:
@@ -2986,16 +3024,122 @@ def _import_link_rows(
 
 def lookup(cfg: Any, barcode: str) -> dict[str, Any]:
     """
-    先查自己的历史记录——同一件商品第二次扫就该自动填好。
-    外部条码库（Open Food Facts）留到后续，接的时候在这个函数里加一段兜底。
+    扫码/录入前的本地回填：
+    1. 先按统一 SKU 找（skus.code = 条码，或老数据批次上的条码别名）；
+    2. 找不到再查历史物品里的条码记录；
+    3. 都没有返回 source=none，由调用方决定是手填还是走第三方识别。
     """
+    code = _upper_code(barcode)
+    if not code:
+        return {"source": "none", "barcode": ""}
+
     with db.connect(cfg.db_path) as conn:
+        sku = _find_sku_by_barcode(conn, code)
+        if sku is not None:
+            return {
+                "source": "sku",
+                "barcode": code,
+                "sku_id": int(sku["id"]),
+                "name": str(sku.get("name") or ""),
+                "category": str(sku.get("category") or ""),
+                "unit": str(sku.get("unit") or "件"),
+                "location": str(sku.get("location") or ""),
+                "brand": str(sku.get("brand") or ""),
+                "image": str(sku.get("image") or ""),
+            }
         row = conn.execute(
             "SELECT name, category, unit, location FROM items"
             " WHERE barcode = ? ORDER BY updated_at DESC LIMIT 1",
-            (barcode,),
+            (code,),
         ).fetchone()
 
     if row is not None:
-        return {"source": "local", "barcode": barcode, **dict(row)}
-    return {"source": "none", "barcode": barcode}
+        return {"source": "local", "barcode": code, **dict(row)}
+    return {"source": "none", "barcode": code}
+
+
+# ---------------------------------------------------------------------------
+# 第三方条码识别（可插拔 provider，见 barcode_api.py）
+# ---------------------------------------------------------------------------
+
+
+def barcode_providers(cfg: Any) -> dict[str, Any]:
+    """返回已注册的第三方识别服务与当前配置状态，给前端按钮和设置页用。"""
+    return barcode_api.provider_states(cfg)
+
+
+def lookup_barcode_external(cfg: Any, barcode: str, provider_key: str = "") -> dict[str, Any]:
+    """
+    按条码调用第三方识别服务。统一返回可展示结构，外部失败不抛 500：
+
+        {barcode, provider, provider_label, configured, found, item, message}
+
+    - 没配置 provider：configured=false，message 提示去哪里配置；
+    - 适配器只预留未接入（如当前的万维易源）：configured 按密钥是否填齐，
+      found=false，message 说明已预留；
+    - 查到商品：found=true，item 里是归一化后的 name / brand / category / unit / image_url。
+    """
+    code = _upper_code(barcode)
+    if not code:
+        raise ApiError(400, "缺少 barcode 参数")
+
+    key = barcode_api.normalize_key(provider_key) or barcode_api.normalize_key(
+        getattr(cfg, "barcode_api_provider", "")
+    )
+    result: dict[str, Any] = {
+        "barcode": code,
+        "provider": key,
+        "provider_label": "",
+        "configured": False,
+        "found": False,
+        "item": None,
+        "message": "",
+    }
+    if not key:
+        result["message"] = (
+            "还没有配置第三方识别服务：在加载项配置（或环境变量）里设置 "
+            "barcode_api_provider，并填好 barcode_api_key"
+            "（万维易源还需要 barcode_api_secret，极数本源不需要）"
+        )
+        return result
+
+    provider = barcode_api.get_provider(key)
+    if provider is None:
+        known = barcode_api.known_keys()
+        raise ApiError(400, f"不支持的第三方识别服务：{key}（可选：{known}）")
+
+    result["provider"] = provider.key
+    result["provider_label"] = provider.label
+    result["configured"] = provider.configured(cfg)
+
+    if not provider.implemented:
+        result["message"] = f"{provider.label}识别接口已预留，尚未接入具体调用"
+        return result
+
+    missing = provider.missing_config(cfg)
+    if missing:
+        result["message"] = f"{provider.label}未配置：缺少 {'、'.join(missing)}"
+        return result
+
+    try:
+        found = provider.lookup(cfg, code)
+    except barcode_api.BarcodeProviderError as exc:
+        result["message"] = str(exc)
+        return result
+    except Exception as exc:  # 适配器内部异常也转成可展示消息，不把 500 甩给前端
+        result["message"] = f"{provider.label}识别失败：{exc}"
+        return result
+
+    if found is None:
+        result["message"] = f"{provider.label}没有查到这件商品"
+        return result
+
+    result["found"] = True
+    result["item"] = {
+        "name": str(found.name or "")[:MAX_NAME_LEN],
+        "brand": str(found.brand or "")[:MAX_BRAND_NAME_LEN],
+        "category": str(found.category or "")[:40],
+        "unit": str(found.unit or "")[:8],
+        "image_url": str(found.image_url or ""),
+    }
+    return result

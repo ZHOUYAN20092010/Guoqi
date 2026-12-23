@@ -285,11 +285,30 @@ async def import_items(request: web.Request) -> web.Response:
 
 
 async def lookup(request: web.Request) -> web.Response:
-    """GET /api/lookup?barcode=xxx —— 按历史条码回填（保留，新流程不再依赖）。"""
+    """GET /api/lookup?barcode=xxx —— 按统一 SKU 条码或历史条码回填。"""
     barcode = request.query.get("barcode", "").strip()
     if not barcode:
         raise ApiError(400, "缺少 barcode 参数")
     return web.json_response(service.lookup(_cfg(request), barcode))
+
+
+async def barcode_providers(request: web.Request) -> web.Response:
+    """GET /api/barcode/providers —— 第三方识别服务列表与当前状态（不含密钥）。"""
+    return web.json_response(service.barcode_providers(_cfg(request)))
+
+
+async def barcode_lookup(request: web.Request) -> web.Response:
+    """
+    GET /api/barcode/lookup?barcode=xxx&provider=showapi —— 第三方识别。
+
+    未配置或适配器未接入时也回 200，带 found=false 与 message，
+    前端直接把 message 展示在按钮下方；provider 不传就用配置里的默认值。
+    """
+    barcode = request.query.get("barcode", "").strip()
+    if not barcode:
+        raise ApiError(400, "缺少 barcode 参数")
+    provider = request.query.get("provider", "").strip()
+    return web.json_response(service.lookup_barcode_external(_cfg(request), barcode, provider))
 
 
 # ---------------------------------------------------------------------------
@@ -352,7 +371,7 @@ async def get_sku(request: web.Request) -> web.Response:
 
 async def find_sku(request: web.Request) -> web.Response:
     """
-    GET /api/skus/code/{code} —— 扫码后按码定位商品。
+    GET /api/skus/code/{code} —— 扫码后按商品条码定位商品。
 
     扫到不存在的码返回 404，前端据此提示"还没有这个商品"。
     """
@@ -360,7 +379,7 @@ async def find_sku(request: web.Request) -> web.Response:
 
 
 async def create_sku(request: web.Request) -> web.Response:
-    """POST /api/skus —— 新建商品档案，不传 code 就自动生成 GQ-XXXX。"""
+    """POST /api/skus —— 新建商品档案；code 就是包装条码，不再自动生成自建码。"""
     sku = service.create_sku(_cfg(request), await _json(request))
     return web.json_response(sku, status=201)
 
@@ -394,8 +413,10 @@ async def adjust_stock(request: web.Request) -> web.Response:
 
 
 async def sku_qr(request: web.Request) -> web.Response:
-    """GET /api/skus/{id}/qr.svg —— 商品码二维码，矢量图，可直接打印。"""
+    """GET /api/skus/{id}/qr.svg —— 商品条码二维码，矢量图，可直接打印。"""
     sku = service.get_sku(_cfg(request), _sku_id(request))
+    if not sku.get("code"):
+        raise ApiError(400, "这个商品还没有条码，填上包装条码后再打印二维码")
     body = qr.svg_bytes(str(sku["code"]))
     return web.Response(
         body=body,
@@ -656,6 +677,9 @@ def register(app: web.Application) -> None:
     router.add_get("/api/export", export_items)
     router.add_post("/api/import", import_items)
     router.add_get("/api/lookup", lookup)
+    # 第三方条码识别：providers 看状态，lookup 按条码查商品信息（provider 可留口）
+    router.add_get("/api/barcode/providers", barcode_providers)
+    router.add_get("/api/barcode/lookup", barcode_lookup)
 
     # 商品档案：注意 /code/{code} 要写在 /{sku_id} 前面，
     # 否则 "code" 会被当成一个 sku_id 去转整数

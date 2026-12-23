@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import barcode_api
+
 # backend/ 目录。所有默认路径都以它为基准，换机器不用改代码
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -57,6 +59,11 @@ class Config:
     ha_url: str
     ha_token: str
     cors_origins: tuple[str, ...]
+    # 第三方条码识别：provider 为空 = 不启用；密钥只留在后端，不下发前端
+    barcode_api_provider: str
+    barcode_api_key: str
+    barcode_api_secret: str
+    barcode_api_timeout: int
 
     @property
     def ha_enabled(self) -> bool:
@@ -109,6 +116,10 @@ def load() -> Config:
         ha_url = "http://supervisor/core"
         ha_token = supervisor_token
 
+    barcode_provider = barcode_api.normalize_key(
+        text("BARCODE_API_PROVIDER", "barcode_api_provider")
+    )
+
     cfg = Config(
         port=integer("PORT", "port", 8100),
         db_path=text("DB_PATH", "db_path", str(BASE_DIR / "data" / "expiry.db")),
@@ -118,6 +129,10 @@ def load() -> Config:
         ha_url=ha_url,
         ha_token=ha_token,
         cors_origins=_env_list("CORS_ORIGINS"),
+        barcode_api_provider=barcode_provider,
+        barcode_api_key=text("BARCODE_API_KEY", "barcode_api_key"),
+        barcode_api_secret=text("BARCODE_API_SECRET", "barcode_api_secret"),
+        barcode_api_timeout=integer("BARCODE_API_TIMEOUT", "barcode_api_timeout", 8),
     )
 
     # 边界校验：宁可启动失败，也别跑起来才发现端口越界
@@ -127,5 +142,12 @@ def load() -> Config:
         raise ConfigError("SOON_DAYS 不能为负数")
     if cfg.ha_url and not cfg.ha_url.startswith(("http://", "https://")):
         raise ConfigError("HA_URL 必须以 http:// 或 https:// 开头")
+    if cfg.barcode_api_provider and barcode_api.get_provider(cfg.barcode_api_provider) is None:
+        known = barcode_api.known_keys()
+        raise ConfigError(
+            f"BARCODE_API_PROVIDER 不支持：{cfg.barcode_api_provider}（可选：{known}）"
+        )
+    if not 1 <= cfg.barcode_api_timeout <= 60:
+        raise ConfigError("BARCODE_API_TIMEOUT 需在 1 ~ 60 秒之间")
 
     return cfg

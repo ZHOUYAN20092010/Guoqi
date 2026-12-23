@@ -1,5 +1,5 @@
 name: 仓鼠囤
-version: "0.1.24"
+version: "0.1.26"
 slug: expiry_keeper_v2
 description: 食物与物品保质期管理（Vue 3 PWA + aiohttp + SQLite）
 arch:
@@ -22,10 +22,20 @@ options:
   soon_days: 3
   ha_url: ""
   ha_token: ""
+  # 第三方条码识别（可选）。provider 留空 = 不启用；
+  # 当前预留 showapi（万维易源，key+secret）与 apizero（极数本源，仅需 key，可写别名 jishu）
+  barcode_api_provider: ""
+  barcode_api_key: ""
+  barcode_api_secret: ""
+  barcode_api_timeout: 8
 schema:
   soon_days: int(0,365)
   ha_url: str?
   ha_token: password?
+  barcode_api_provider: str?
+  barcode_api_key: str?
+  barcode_api_secret: password?
+  barcode_api_timeout: int(1,60)
 build:
   args:
     BUILD_FROM: docker.m.daocloud.io/library/python:3.13-slim

@@ -2,8 +2,12 @@
   商品档案页：新建 / 编辑同一个组件。
 
   路由：
-  - /sku/new             新建；支持 ?code=xxx（扫码页发现没这个码时带过来）
+  - /sku/new             新建；支持 ?code=xxx（扫码页/第三方识别带过来），
+                         以及 name / category / unit / brand 预填
   - /sku/:id             编辑；同时用来展示二维码和做入库出库
+
+  【统一 SKU】包装条码就是商品的唯一标识，不再自动生成 GQ-XXXX 自建码。
+  没条码的商品也允许建档，只是不能扫码定位、不能打印二维码。
 
   【为什么商品和物品分开】
   这里填的是"这个商品长什么样"（名称、单位、保质期天数），长期复用；
@@ -27,8 +31,9 @@ import {
 } from '@/data/options'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useItemsStore } from '@/stores/items'
-import type { Brand, Sku, StockResult, UploadResult } from '@/types'
+import type { BarcodeLookupResult, Brand, Sku, StockResult, UploadResult } from '@/types'
 
+import BarcodeLookup from '@/components/BarcodeLookup.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import ExpireBar from '@/components/ExpireBar.vue'
 import OptionPicker from '@/components/OptionPicker.vue'
@@ -210,7 +215,7 @@ const guard = useUnsavedGuard(() => ({ ...form, tags: [...form.tags] }))
 const { pending: leavePending, stay: cancelLeave, leave: confirmLeave } = guard
 
 const qrUrl = computed(() => {
-  if (!sku.value) return ''
+  if (!sku.value?.code) return ''
   const version = encodeURIComponent(sku.value.updated_at)
   return assetUrl(`/api/skus/${sku.value.id}/qr.svg?v=${version}`)
 })
@@ -308,6 +313,23 @@ const brandOpen = ref(false)
 const brandName = ref('')
 const brandCategory = ref('')
 const brandBusy = ref(false)
+/** 第三方识别/扫码新建带来的品牌名：已有品牌直接选中，没有就展开新建表单预填 */
+const pendingBrandName = ref('')
+
+function applyPendingBrand() {
+  const name = pendingBrandName.value.trim()
+  if (!name) return
+  const found = store.brands.find((b) => b.name.toLowerCase() === name.toLowerCase())
+  if (found) {
+    form.brand_id = found.id
+    pendingBrandName.value = ''
+    return
+  }
+  // 品牌库里还没有这个牌子：把「＋新建」表单展开填好，用户点保存即创建并选中
+  brandOpen.value = true
+  brandName.value = name
+  brandCategory.value = ''
+}
 
 async function createBrand() {
   const name = brandName.value.trim()
@@ -321,6 +343,7 @@ async function createBrand() {
     })
     await store.fetchBrands()
     form.brand_id = brand.id
+    pendingBrandName.value = ''
     brandOpen.value = false
     brandName.value = ''
     brandCategory.value = ''
@@ -412,7 +435,9 @@ async function load(id: number) {
 onMounted(() => {
   void store.fetchGroups()
   void store.fetchTags()
-  void store.fetchBrands()
+  void store.fetchBrands().then(() => {
+    if (pendingBrandName.value && !form.brand_id) applyPendingBrand()
+  })
 })
 
 /**
@@ -424,20 +449,26 @@ watch(
   skuId,
   (id) => {
     if (id > 0) {
+      pendingBrandName.value = ''
       void load(id)
       return
     }
     sku.value = null
     error.value = ''
     flash.value = ''
-    const preset = typeof route.query.code === 'string' ? route.query.code.trim() : ''
+    const q = route.query
+    const preset = typeof q.code === 'string' ? q.code.trim() : ''
+    const presetName = typeof q.name === 'string' ? q.name.trim() : ''
+    const presetCategory = typeof q.category === 'string' ? q.category.trim() : ''
+    const presetUnit = typeof q.unit === 'string' ? q.unit.trim() : ''
+    const presetBrand = typeof q.brand === 'string' ? q.brand.trim() : ''
     // /sku/1 → /sku/new 不会重建组件，表单是复用的：整份清空，
     // 否则新建页会带着上一个商品的名称、标签和保质期，很容易存错
     Object.assign(form, {
-      name: '',
+      name: presetName,
       code: preset ? preset.toUpperCase() : '',
-      category: '',
-      unit: '件',
+      category: presetCategory,
+      unit: presetUnit || '件',
       location: '',
       group_id: 0,
       brand_id: 0,
@@ -446,10 +477,26 @@ watch(
       note: '',
       tags: [],
     })
+    pendingBrandName.value = presetBrand
+    if (presetBrand && store.brands.length) applyPendingBrand()
     guard.markClean()
   },
   { immediate: true },
 )
+
+/** 第三方识别成功：把识别到的名称 / 品类 / 单位 / 品牌填进表单 */
+function onBarcodeLookupResult(res: BarcodeLookupResult) {
+  const item = res.item
+  if (!item) return
+  if (item.name) form.name = item.name
+  if (item.category) form.category = item.category
+  if (item.unit) form.unit = item.unit
+  if (item.brand) {
+    pendingBrandName.value = item.brand
+    applyPendingBrand()
+  }
+  error.value = ''
+}
 
 function validate(): boolean {
   if (!form.name.trim()) {
@@ -457,8 +504,8 @@ function validate(): boolean {
     return false
   }
   const code = form.code.trim().toUpperCase()
-  if (code && !/^[A-Z0-9][A-Z0-9-]{1,15}$/.test(code)) {
-    error.value = '商品码只能是 2~16 位字母、数字或短横线'
+  if (code && !/^[A-Z0-9][A-Z0-9-]{1,31}$/.test(code)) {
+    error.value = '商品条码只能是 2~32 位字母、数字或短横线'
     return false
   }
   const days = Number(form.shelf_life_days)
@@ -592,7 +639,7 @@ function goBack() {
         </button>
         <div>
           <h1 class="title">{{ isEdit ? '商品' : '新建商品' }}</h1>
-          <p class="subtitle">{{ isEdit ? '改完点保存' : '取名、定单位，码会自动生成' }}</p>
+          <p class="subtitle">{{ isEdit ? '改完点保存' : '取名、定单位，条码用包装上的' }}</p>
         </div>
       </div>
       <button v-if="isEdit" class="btn btn-danger-text" type="button" @click="remove">
@@ -605,18 +652,21 @@ function goBack() {
     <form v-else class="form" @submit.prevent="save">
       <!-- 编辑态才有二维码和库存：新建时还没有 id，也还没东西在库 -->
       <section v-if="isEdit && sku" class="form-section">
-        <h2 class="form-section-title">商品码</h2>
+        <h2 class="form-section-title">商品条码</h2>
         <div class="form-group">
-          <div class="qr-row">
-            <img class="qr-img" :src="qrUrl" :alt="`商品码 ${sku.code}`" />
+          <div v-if="sku.code" class="qr-row">
+            <img class="qr-img" :src="qrUrl" :alt="`商品条码 ${sku.code}`" />
             <div class="qr-info">
               <p class="qr-code">{{ sku.code }}</p>
-              <p class="qr-hint">扫这个码，入库 +1、出库 −1</p>
+              <p class="qr-hint">包装条码就是它的唯一标识；扫这个二维码同样可以入库 +1、出库 −1</p>
               <button class="btn btn-ghost qr-copy" type="button" @click="copyCode">
-                {{ copied ? '已复制' : '复制码' }}
+                {{ copied ? '已复制' : '复制条码' }}
               </button>
             </div>
           </div>
+          <p v-else class="field-hint">
+            还没有条码。在下面的「商品条码」里填上包装条码，保存后这里会生成可打印的二维码。
+          </p>
         </div>
       </section>
 
@@ -692,17 +742,21 @@ function goBack() {
             <input v-model="form.name" type="text" maxlength="80" placeholder="比如：全脂牛奶" />
           </label>
 
-          <label class="field">
-            <span class="field-label">商品码</span>
+          <div class="field">
+            <span class="field-label">商品条码</span>
             <input
               v-model="form.code"
               type="text"
-              maxlength="16"
+              maxlength="32"
               autocapitalize="characters"
-              placeholder="留空自动生成，如 GQ-7K3M"
+              inputmode="numeric"
+              placeholder="包装上的条码，如 6901234567890"
             />
-            <span class="field-hint">只能用字母、数字和短横线，2~16 位；也可以自己取好记的</span>
-          </label>
+            <span class="field-hint">
+              统一用包装条码识别商品，不再自动生成码；没有条码的商品可以留空
+            </span>
+            <BarcodeLookup :barcode="form.code" @result="onBarcodeLookupResult" />
+          </div>
 
           <div class="field">
             <span class="field-label">品牌</span>

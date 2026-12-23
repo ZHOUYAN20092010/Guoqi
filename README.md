@@ -82,9 +82,10 @@ backend/.venv/Scripts/python.exe scripts/seed_demo.py --reset   # 先撤再灌
 | `errors.py` | `ApiError(status, message)`，业务层唯一该抛的异常 | 需要新的错误分类时（一般不用） |
 | `db.py` | 连接上下文（WAL + 串行锁）、建表 SQL、`_MIGRATIONS` 补列 | 加字段、加索引、改表结构 |
 | `repository.py` | 只写 SQL，只回数据。`COLUMNS` 是可写字段白名单 | 加字段、加查询、改排序 |
-| `service.py` | 业务规则：输入校验、日期口径、统计组装、商品码生成、入库出库 | **绝大多数功能改动在这里** |
+| `service.py` | 业务规则：输入校验、日期口径、统计组装、统一 SKU 归并、入库出库、第三方识别调度 | **绝大多数功能改动在这里** |
+| `barcode_api.py` | 第三方条码识别 provider 抽象 + 注册表；已预留万维易源（showapi）、极数本源（apizero）适配器，后续只改这里 | 接入/更换第三方条码识别服务 |
 | `routes.py` | HTTP 控制器：解析请求 → 调 service → 返回 JSON；底部是路由总表 | 加接口、改接口参数 |
-| `qr.py` | 商品码 → 二维码 SVG（纯 Python，不需要 Pillow） | 改二维码样式/内容 |
+| `qr.py` | 商品条码 → 二维码 SVG（纯 Python，不需要 Pillow） | 改二维码样式/内容 |
 | `ha_bridge.py` | 把汇总写进 4 个 HA 传感器 | 加传感器、改实体属性 |
 
 ### 前端 `frontend/src/`
@@ -95,16 +96,17 @@ backend/.venv/Scripts/python.exe scripts/seed_demo.py --reset   # 先撤再灌
 | `App.vue` | 外壳：侧栏 + 路由出口 + 底部导航 + 抽屉开合状态 | 加全局顶栏、弹层、登录遮罩 |
 | `router/index.ts` | 路由表：一级路由 清单 / 扫码 / 商品库 / 品牌 / 分类与位置 / 食材 / 打印 / 统计 / 设置，另有两条物品表单路由和两条商品表单路由（表单页 `meta.hideTab` 隐藏导航） | 加页面 |
 | `views/HomeView.vue` | 清单页：筛选 tab、搜索、列表；卡片带出关联商品的**主图**和**到期进度条**，标签可点跳商品库；右下角 `+` 弹**录入选择层**（商品录入 / 食材录入） | 改列表展示、加卡片操作 |
-| `views/ItemEditView.vue` | **商品录入 / 编辑页**（同一组件，靠路径有无 `id` 区分）；到期支持「只填到期日 / 生产日→到期日」两种填法，只填到期日时可改**添加日期**当进度起点，含进度预览、扫码回填、分组/食材选择、删除 | 改表单字段、改校验、改保存逻辑 |
-| `views/ScanView.vue` | 扫码页：扫**自建商品码** → 查商品 → 入库 +1 / 出库 −1；无摄像头时有手动输入兜底 | 改扫码后的操作 |
-| `views/SkuListView.vue` | 商品库列表：主图、商品码、在库数量、到期提示、标签 chips、到期进度条，可搜索，URL 的 `?tag=` / `?brand=` 是筛选真源；「选择」进入多选，可批量加/移除标签 | 改商品列表展示、改批量操作 |
-| `views/SkuEditView.vue` | **商品档案**（新建/编辑同一组件）：资料表单、主图上传、品牌选择、标签编辑、二维码、库存加减、批次列表、删除；「记录购买」按批填购买日/到期日/生产日/数量，到期日留空时按**购买日+保质期**推算；进度条只给最早到期的临期/过期批次画 | 改商品字段、改库存交互 |
+| `views/ItemEditView.vue` | **商品录入 / 编辑页**（同一组件，靠路径有无 `id` 区分）；到期支持「只填到期日 / 生产日→到期日」两种填法，只填到期日时可改**添加日期**当进度起点，含进度预览、扫码回填、条码字段的「第三方识别」、分组/食材选择、删除 | 改表单字段、改校验、改保存逻辑 |
+| `views/ScanView.vue` | 扫码页：扫**包装商品条码** → 查商品 → 入库 +1 / 出库 −1；未建档时可「用这个码新建」或点「第三方识别」补全资料；无摄像头时有手动输入兜底 | 改扫码后的操作 |
+| `views/SkuListView.vue` | 商品库列表：主图、商品条码、在库数量、到期提示、标签 chips、到期进度条，可搜索，URL 的 `?tag=` / `?brand=` 是筛选真源；「选择」进入多选，可批量加/移除标签 | 改商品列表展示、改批量操作 |
+| `views/SkuEditView.vue` | **商品档案**（新建/编辑同一组件）：资料表单（条码即包装条码，可留空）、条码字段的「第三方识别」、主图上传、品牌选择、标签编辑、二维码（无条码时隐藏）、库存加减、批次列表、删除；支持从扫码/识别页带 query 预填名称/品类/单位/品牌；「记录购买」按批填购买日/到期日/生产日/数量，到期日留空时按**购买日+保质期**推算；进度条只给最早到期的临期/过期批次画 | 改商品字段、改库存交互 |
 | `views/BrandsView.vue` | **品牌管理页**：按品牌分类分组，就地改名 / 换分类 / 删除 / 看该品牌商品；顶部一行新建 | 改品牌整理方式 |
 | `views/OptionsView.vue` | **分类与位置管理页**：两段列表，新建 / 改名 / 删除候选；显示每项被多少条记录引用，有引用就不能删 | 改下拉候选的来源 |
 | `views/IngredientsView.vue` | **食材管理页**：顶部一行新建（名称 / 别名 / 大类），`?new=1` 时自动聚焦名称框并亮一下新建条（首页「食材录入」就落到这），按大类分组的列表，就地改名/改大类/改别名，删除（被引用时 409），「还有 N 件在库没挂食材 → 试算一下」的自动归类弹层；每行「批次 / 记一批」按食材记多次购买，列出商品档案入库 + 手记的全部在库批次（含购买日期），只给临期批次画进度条 | 改食材词表、名称规则、自动归类、按食材记批次 |
-| `views/PrintView.vue` | **标签打印页**：勾选商品 → A4 网格排二维码，`window.print()` 走原生打印 | 改贴纸排版、改每页行列 |
+| `views/PrintView.vue` | **标签打印页**：只列带条码的商品，勾选后 A4 网格排二维码，`window.print()` 走原生打印 | 改贴纸排版、改每页行列 |
 | `views/StatsView.vue` | 统计页：KPI 图标卡、出库趋势、出库分布（分组/品类环形图）、排行、库存构成 | 加图表 |
-| `views/SettingsView.vue` | 导入导出（含商品档案、品牌、标签与食材字典）、商品库 / 品牌管理 / 食材管理入口 | 加设置项 |
+| `views/SettingsView.vue` | 导入导出（含商品档案、品牌、标签与食材字典）、商品库 / 品牌管理 / 食材管理入口、第三方条码识别服务状态（只读，不含密钥） | 加设置项 |
+| `components/BarcodeLookup.vue` | **第三方识别按钮**：读 `/api/barcode/providers` 显示当前服务名与是否就绪；点击按当前条码调 `/api/barcode/lookup`，成功 emit 结果给父组件，未配置/未接入直接展示后端 message | 改第三方识别交互或样式 |
 | `components/SideBar.vue` | **左侧栏，四段 + 一组固定入口**：分组（管清单）、标签与品牌（管商品库，品牌按名称平铺，段标题右侧「管理」进 `/brands`）、食材（也管清单，和分组可叠加；按大类分段，大类行点筛整类、右侧箭头只切换该类展开，类下缩进列「现在真有东西」的食材，末行「未归类」，标题右侧「管理」进 `/ingredients`），都能就地改名/删除；底部六格 新建分组/新建标签/商品库/扫码/统计/设置 同级排列。列表区独立滚动，入口始终可见 | 加侧栏入口、改分组或标签交互 |
 | `components/ExpireBar.vue` | **到期进度条**：清单、商品库、录入页预览共用。起点依次取生产日期 → 添加日期 → 入库日；颜色按剩余天数分绿/橙/红 | 改进度口径、改颜色档位 |
 | `components/OptionPicker.vue` | **分类 / 位置选择器**：下拉 + 「＋」弹层新建，两个表单页共用。记录上的值不在候选里时补一条「（旧值）」 | 改分类位置的录入方式 |
@@ -161,18 +163,27 @@ routes.create_item()
 
 ---
 
-## 商品码与库存怎么算
+## 商品条码与库存怎么算
 
-扫码流程没有走"识别真实商品"那条路（包装条码覆盖面太差：国产 69 码在 Open Food Facts 上基本查不到，国内编码中心的数据要按次付费）。现在的做法是**自己发码**：
+**统一 SKU：包装上的商品条码就是 SKU 的唯一标识，不再自动生成 `GQ-XXXX` 自建码。**
+
+扫码、手机录入两条路径都按同一个条码归并：
+- 手机录入带了包装条码 → 按条码找 SKU；找不到才新建一个 `code = 条码` 的档案（不会再多出一条自建码档案）；
+- 扫码页扫包装条码 → 同样按 `code = 条码` 定位；没建档就提示用这个码新建，或点「第三方识别」补全资料；
+- 没条码的散装商品可以录入，同名会归并到一个 `code` 为空的档案，只是不能扫码定位；
+- 同名但条码不同（不同规格）不会被合并，条码优先；
+- 老数据里已有的 `GQ-XXXX` / 自定义码继续有效：扫到它的包装条码时，会按批次上的 `items.barcode` 反查回同一个 SKU。
 
 **两个概念，两张表**
 
 | | 是什么 | 例子 |
 |---|---|---|
-| 商品档案 `skus` | 手填的资料模板，长期复用，带一个专属码 | 「全脂牛奶」，单位盒，保质期 7 天，码 `MILK-01` |
+| 商品档案 `skus` | 手填的资料模板，长期复用，`code` 就是包装条码 | 「全脂牛奶」，单位盒，保质期 7 天，条码 `6901234567890` |
 | 物品 / 批次 `items` | 一次入库产生的一条实物记录，有到期日，会吃掉会扔掉 | 12-08 到期的 2 盒牛奶 |
 
-**码的规则**：默认自动生成 `GQ-XXXX`（4 位，字符集去掉 `0/O/1/I/L`，口头念、手抄都不会错），也可以自己指定成 `MILK-01` 这种好记的。长度 2~16，只允许字母、数字、短横线，全局唯一。
+**条码规则**：2~32 位字母、数字或短横线，统一大写、去空格，非空时全局唯一；空字符串表示没有条码。前端的扫码库（html5-qrcode）能识别的 EAN-13 / UPC / Code128 等都落在这个范围里。
+
+**第三方识别（预留口）**：扫码页未建档卡片、录入页和商品档案页的条码字段旁都有「第三方识别」按钮，调用 `GET /api/barcode/lookup?barcode=...`。后端在 `backend/barcode_api.py` 里定义了可插拔的 `BarcodeProvider` 接口，目前注册了「万维易源（showapi）」适配器占位（`implemented=False`，尚未接入具体请求）。以后只要实现 `ShowApiProvider.lookup()`，再在加载项配置里填好 `barcode_api_provider / barcode_api_key / barcode_api_secret` 即可，路由、按钮、配置项都不用改。未配置或未接入时会返回可读的 `message` 直接展示，不会 500。
 
 **入库（+1）**：按商品档案新建一条 `items`，`expire_on = 购买日 + shelf_life_days`（档案里填 0 就不算，留空）。请求里带了 `expire_on` 就以请求为准（包装上印的日期更准）。**购买日来自 `added_on`，不传才是今天**——补录上周买的牛奶，到期日必须跟着购买日走，不能凭空多活一周。「记录购买」弹层里购买日、到期日、生产日是这一批各自的，不写回商品档案；同一商品隔几天再买就是新的一条批次。
 
@@ -340,12 +351,13 @@ routes.create_item()
 
 > 注意：`activeGroup` 被删掉后 `fetchGroups()` 会自动回落到「全部」。删组的代码里**必须先刷 groups 再刷 items**，否则列表还用着已删除的 group id，查出来是空的。
 
-### 场景 11：改商品码规则或库存策略
+### 场景 11：改条码规则或库存策略
 
 | 想做什么 | 改哪里 |
 |---|---|
-| 改自动生成码的前缀/长度 | `service.py` 的 `CODE_PREFIX` / `CODE_ALPHABET` / `_new_code()` |
-| 放宽码的字符限制 | `service.py` 的 `SKU_CODE_RE`（前端 `SkuEditView.validate()` 要同步改） |
+| 放宽条码字符/长度限制 | `service.py` 的 `SKU_CODE_RE`（前端 `SkuEditView.validate()` 要同步改） |
+| 调整统一 SKU 的归并规则 | `service.create_item()`：条码优先、同名补绑空条码、同名不同条码另建档都在这里 |
+| 老数据条码别名反查 | `repository.get_sku_by_item_barcode()` + `service._find_sku_by_barcode()` |
 | 出库改成"后到期先出"或按指定批次扣 | `repository.sku_batches()` 的 ORDER BY；按批次扣则在 `service.adjust_stock()` 里接一个 `batch_id` |
 | 出库时记一条流水（可统计消耗） | 新建 `movements` 表 + `repository.insert_movement()`，在 `adjust_stock()` 两个分支里各写一条 |
 | 入库默认数量改成 1 箱 | `adjust_stock()` 的 `qty` 默认值，或商品档案加一个 `default_qty` 字段 |
@@ -353,9 +365,18 @@ routes.create_item()
 
 > 商品档案和物品的字段是两套：`repository.SKU_COLUMNS` 管商品，`repository.COLUMNS` 管物品。给商品加字段时顺序是 `db.SCHEMA` → `SKU_COLUMNS` → `insert_sku()/update_sku()` 的 SET/INSERT → `service._clean_sku()` → `types/index.ts` 的 `Sku`。
 
-### 场景 12：真要去接外部条码库
+### 场景 12：接第三方条码识别服务（万维易源 / 极数本源）
 
-`service.lookup()` 现在只查本地历史，保留着但新流程不再依赖。真要接，在这里加外部兜底，注意三件事：3 秒超时（外部挂了不能拖垮扫码）、结果落本地表避免重复计费、限速（Open Food Facts 100 次/分，免费无 key 但国产码命中率极低）。
+接口和按钮已经留好，接入只改后端适配器：
+
+1. 在 `backend/barcode_api.py` 对应子类里把 `implemented = True`，实现 `lookup(cfg, barcode)`：
+   - `ShowApiProvider`（万维易源，key=`showapi`）：用 `barcode_api_key / barcode_api_secret` 调服务商接口；
+   - `ApizeroProvider`（极数本源，key=`apizero`，别名 `jishu`）：只需 `barcode_api_key`。官方「商品条码查询PRO」是 `GET https://v1.apizero.cn/api/barcode-gs1?code=<条码>`，请求头 `Authorization: Bearer <API Key>`；外层 `code == 0` 且 `data.found == true` 才算查到（`found=false` 是没收录，不是错误，别重试）；`name / brand / category / images[0]` 可直接映射到 `BarcodeResult`。另有免费版 `GET /api/barcode-lookup?barcode=<条码>`，注意参数名是 `barcode`、且不含图片；
+   - 两边超时统一用 `cfg.barcode_api_timeout`，网络/解析/业务异常都包成 `BarcodeProviderError`，返回 `BarcodeResult(name, brand, category, unit, image_url, raw)`；
+2. 新增服务就再加一个 `BarcodeProvider` 子类并注册进 `PROVIDERS`（可选 `aliases` 写别名），同时在 `config.yaml` / `.env.example` 里加对应选项；
+3. 在加载项配置（或环境变量）里设置 `barcode_api_provider=showapi` 或 `apizero`（写 `jishu` 也可以）与密钥即可，前端「第三方识别」按钮会自动显示服务名并工作。
+
+注意：外部服务挂了不能拖垮页面（8 秒超时）；识别结果由用户确认后才保存，不自动落库；极数本源按次计费且免费额度很低（未登录约 2~5 次/日），后续可在 `service.lookup_barcode_external()` 外面加缓存表避免重复扣费；商品图地址来自外站，要长期保存需另接下载/上传逻辑。
 
 ### 场景 13：改标签的行为
 
@@ -434,13 +455,13 @@ routes.create_item()
 | GET | `/api/stats` | total / soon / expired / next / next_name / next_expire_on（HA 传感器共用这份） |
 | GET | `/api/stats/report?days=30` | 统计页图表：`summary`（本期出库/丢弃/入库/笔数/环比）、`trend`（按天或按周，>31 天自动切周）、`by_group` / `by_category` / `top`、`stock`（在库按分组/品类构成）。days 只认 7 / 30 / 90 |
 | GET | `/api/skus?q=&tag=&brand=` | 商品库列表，带 `stock` / `batches` / `next_expire_on` / `next_start_on` / `tags` / `brand` / `image`；`tag` / `brand` 传 id 分别按标签、品牌筛；关键词也搜品牌名 |
-| POST | `/api/skus` | 新建商品档案，201；不传 `code` 自动生成 `GQ-XXXX`；`tags` 里的新名字会自动建标签 |
+| POST | `/api/skus` | 新建商品档案，201；`code` 就是包装条码（可留空 = 没有条码），不再自动生成自建码；`tags` 里的新名字会自动建标签 |
 | GET | `/api/skus/{id}` | 商品详情 + `items`（在库批次，先到期先出顺序）+ `tags` |
-| PUT / PATCH | `/api/skus/{id}` | 部分更新；改码时校验唯一；**带了 `tags` 才动标签**（整份替换） |
+| PUT / PATCH | `/api/skus/{id}` | 部分更新；改条码时校验唯一；**带了 `tags` 才动标签**（整份替换） |
 | DELETE | `/api/skus/{id}` | 有在库数量返回 400；成功后返回 `{deleted, detached}`，并清掉它的标签关联 |
-| GET | `/api/skus/code/{code}` | **扫码定位**，按码取商品 + 批次；不存在 404 |
+| GET | `/api/skus/code/{code}` | **扫码定位**，按统一条码（含老数据批次条码别名）取商品 + 批次；不存在 404 |
 | POST | `/api/skus/{id}/stock` | 入库/出库：`{delta: 1 \| -1, qty, expire_on?, reason?}` |
-| GET | `/api/skus/{id}/qr.svg` | 商品码二维码（`image/svg+xml`，缓存 1 天） |
+| GET | `/api/skus/{id}/qr.svg` | 商品条码二维码（`image/svg+xml`，缓存 1 天）；没有条码返回 400 |
 | GET | `/api/tags` | `{tags: [{id,name,sort,count}], total}`；count 是挂这个标签的商品数，total 是商品总数 |
 | POST | `/api/tags` | 新建标签，重名直接返回已有的那个（不报错） |
 | PATCH | `/api/tags/{id}` | 重命名；商品上的标签名是 join 出来的，自动跟着变 |
@@ -464,7 +485,9 @@ routes.create_item()
 | POST | `/api/ingredients/{id}/batches` | 记一次购买 `{added_on, expire_on, produced_on, qty, unit, location, note}`；建 `sku_id=0` 的批次，不造商品档案；购买日默认今天，到期日留空就是「未标到期」 |
 | POST | `/api/media` | **上传主图**：请求体直接是图片字节，`Content-Type` 限 `image/jpeg\|png\|webp`，≤5MB；返回 `{path, bytes}`，path 写进 `skus.image` |
 | DELETE | `/api/media/{name}` | 删图（换图 / 删商品时由后端自动调用，前端一般不用管） |
-| GET | `/api/lookup?barcode=` | 先查本地历史（旧流程保留，新界面不再依赖） |
+| GET | `/api/lookup?barcode=` | 本地回填：优先按统一 SKU 条码（含旧条码别名）返回 `source:"sku"`，其次历史物品 `source:"local"`，否则 `none` |
+| GET | `/api/barcode/providers` | 第三方识别服务状态：`{current, ready, providers:[{key,label,implemented,configured,ready,missing}], timeout_seconds}`，不含密钥 |
+| GET | `/api/barcode/lookup?barcode=&provider=` | 第三方识别：返回 `{barcode, provider, provider_label, configured, found, item, message}`；未配置/未接入也回 200，用 `message` 提示 |
 | GET | `/api/export` | 全量 JSON 下载（version 7），含 `items` / `skus` / `brands` / `tags` / `sku_tags` / `options` / `ingredients` / `logs`，前六张表保留原 id（**图片文件不在 JSON 里**，只带 `skus.image` 路径） |
 | POST | `/api/import` | 全量替换；旧格式（只有 items）导入时保留商品库，返回 `catalog: "kept"`。备份里没有 `logs` 键则清空流水（库存已换了一套，旧流水留着统计会自相矛盾）。**导入前自动整库快照**到 `data/backup/auto-*.db`（保留 5 份），文件名在返回的 `backup` 里 |
 | GET | `/health` `/ready` | 存活 / 就绪（HA watchdog 打 /health） |
@@ -496,7 +519,7 @@ groups(
 )
 
 skus(
-  id, code,           -- 商品码，唯一；扫码 +1/-1 都认它
+  id, code,           -- 包装商品条码（SKU 唯一标识；空 = 无条码）；扫码 +1/-1 都认它
   name, category, unit, location, group_id,
   brand_id,           -- 所属品牌，0 = 无品牌（单值，跟 tags 的多对多不同）
   ingredient_id,      -- 所属食材，0 = 未归类。入库时批次继承这一格
@@ -939,7 +962,7 @@ powershell -c "(Get-NetIPAddress -AddressFamily IPv4).IPAddress"   # 或 ipconfi
 | 深色模式下二维码看不见 | SVG 二维码是黑色模块 + 透明底，铺在深色卡片上就没了。`.qr-img` 必须给 `background: #fff` 和一点内边距（兼作静区） |
 | 库存显示成 `2.0 件` | 后端 `qty` 是 REAL，JSON 里就是浮点。前端一律过 `fmtQty()`（整数不带小数点），别直接插值 |
 | 在商品库页点侧栏「全部」，分组高亮了但页面没变 | 分组只管清单、标签只管商品库。侧栏两段的高亮都带 `route.path` 判断，只有当前页面对应的那段会亮；新增导航项时别只判断状态不看路径 |
-| 商品列表里标签把一行挤成两行，右侧徽章歪掉 | 标签塞进 `.item-meta` 会和商品码、位置抢宽度。标签单独一行 `.item-tags`，`.item-meta` 只管码和位置 |
+| 商品列表里标签把一行挤成两行，右侧徽章歪掉 | 标签塞进 `.item-meta` 会和商品条码、位置抢宽度。标签单独一行 `.item-tags`，`.item-meta` 只管码和位置 |
 | 多选模式下点一行就跳进详情页了 | 行本身是 `RouterLink`，它在冒泡阶段先判断 `defaultPrevented` 再导航。`@click` 里 `preventDefault()` 已经太晚，必须写 `@click.capture`，在捕获阶段拦下来 |
 | 多选模式下点标签，选中状态闪一下就没了 | 行上的捕获处理器和标签自己的点击处理器各 toggle 了一次。捕获里要放行 `.tag-chip`（`closest('.tag-chip')`），让它自己处理 |
 | 分组/标签多了以后，侧栏底部的「新建」跑出屏幕 | `.app-side` 整体滚动时，`margin-top: auto` 失效。把两段包进 `.side-scroll`（`flex: 1; min-height: 0; overflow-y: auto`），底部那组入口自然固定 |

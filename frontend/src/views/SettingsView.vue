@@ -6,17 +6,37 @@
               图标用 .list-icon.icon-blue / .icon-green / .icon-orange 换色。
 -->
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import { api } from '@/api/client'
 import { useItemsStore } from '@/stores/items'
-import type { ImportResult, TrashEntry } from '@/types'
+import type { BarcodeProvidersPayload, ImportResult, TrashEntry } from '@/types'
 
 const message = ref('')
 const importError = ref('')
 const importing = ref(false)
 
 const store = useItemsStore()
+
+// 第三方条码识别服务状态：只展示是否已配置 / 适配器是否接入，密钥不下发
+const providers = ref<BarcodeProvidersPayload | null>(null)
+const providerStatus = computed(() => {
+  const data = providers.value
+  if (!data) return '读取中…'
+  const current = data.providers.find((p) => p.key === data.current)
+  if (!current) return '未配置'
+  if (!current.implemented) return `${current.label}（已预留）`
+  if (!current.configured) return `${current.label}（缺少配置）`
+  return data.ready ? `${current.label}（已启用）` : `${current.label}（未就绪）`
+})
+
+async function loadProviders() {
+  try {
+    providers.value = await api.get<BarcodeProvidersPayload>('/api/barcode/providers')
+  } catch {
+    providers.value = null
+  }
+}
 
 /** 回收站。删完 5 秒撤销没点上，还能在这儿捡回来，不用改数据库 */
 const trash = ref<TrashEntry[]>([])
@@ -57,7 +77,10 @@ async function restoreTrash(entry: TrashEntry) {
   }
 }
 
-onMounted(loadTrash)
+onMounted(() => {
+  void loadTrash()
+  void loadProviders()
+})
 
 /** 选完文件先停在这儿，等用户确认。导入是全量替换，没有回头路 */
 interface PendingImport {
@@ -193,7 +216,8 @@ async function confirmImport() {
           </RouterLink>
         </div>
         <p class="settings-note">
-          每个商品档案带一个专属商品码，扫码就能入库 +1、出库 −1。商品资料自己填，不依赖外部条码库。
+          商品档案统一用包装上的商品条码作为 SKU 标识，手机录入同一个条码和扫码入库会归到同一档；
+          没有条码的商品也可以建档，只是不能扫码定位。
         </p>
         <p class="settings-note">
           品牌是商品的归属方，一个商品只属于一个品牌。改名或换分类在「品牌管理」里做，改完所有商品跟着变。
@@ -204,6 +228,29 @@ async function confirmImport() {
         <p class="settings-note">
           食材是「鸡蛋、白菜」这种能对上菜谱配料的词，只能在食材管理里加；商品和批次挂上它，
           「食记」就能算出哪些菜现在能做。
+        </p>
+      </div>
+
+      <div class="form-section">
+        <h2 class="form-section-title">第三方识别</h2>
+        <div class="form-group">
+          <div class="list-link">
+            <span class="list-icon icon-orange">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="5" width="7" height="14" rx="1.5" />
+                <rect x="14" y="5" width="7" height="14" rx="1.5" />
+                <path d="M10 9v6M14 12H5M19 12h-5" />
+              </svg>
+            </span>
+            <span class="list-label">条码识别服务</span>
+            <span class="list-value">{{ providerStatus }}</span>
+          </div>
+        </div>
+        <p class="settings-note">
+          扫码页和录入页的「第三方识别」按钮会按商品条码去外部服务查名称、品牌、品类。
+          当前预留了万维易源（showapi）和极数本源（apizero）适配器，均尚未接入具体调用；
+          在加载项配置里设置 barcode_api_provider 和 barcode_api_key
+          （万维易源还需要 barcode_api_secret）即可启用。
         </p>
       </div>
 

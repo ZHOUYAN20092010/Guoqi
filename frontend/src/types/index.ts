@@ -16,6 +16,7 @@ export type FilterKey = ItemStatus | 'soon' | 'expired'
 export interface Item {
   id: number
   name: string
+  /** 包装商品条码，统一 SKU 后与关联档案的 code 保持一致；空串 = 没条码 */
   barcode: string
   /** 关联的商品档案 id，0 = 手工散装录入 */
   sku_id: number
@@ -71,12 +72,12 @@ export type ItemDraft = Pick<
 >
 
 /**
- * 商品档案：手动填写的模板，一个商品一个码。
+ * 商品档案：手动填写的模板，统一用包装条码作为 SKU 标识。
  * 扫码 +1 按它新建一条物品，扫码 -1 按先到期先出扣掉一条。
  */
 export interface Sku {
   id: number
-  /** 商品码，如 GQ-7K3M，扫的就是它 */
+  /** 商品条码（包装上的 EAN/UPC 等），扫的就是它；空串 = 没有条码、不能扫码定位 */
   code: string
   name: string
   category: string
@@ -276,6 +277,49 @@ export interface OptionsPayload {
 export interface UploadResult {
   path: string
   bytes: number
+}
+
+/**
+ * 第三方条码识别服务状态（GET /api/barcode/providers）。
+ * 密钥不会下发到前端，只反映是否已配置、适配器是否已接入。
+ */
+export interface BarcodeProviderInfo {
+  key: string
+  label: string
+  /** 适配器代码是否已经接入具体调用；预留位为 false */
+  implemented: boolean
+  /** key / secret 等配置是否填齐 */
+  configured: boolean
+  /** implemented && configured，真正能查 */
+  ready: boolean
+  /** 缺少哪些配置项（字段名，如 barcode_api_key） */
+  missing: string[]
+}
+
+export interface BarcodeProvidersPayload {
+  /** 当前配置选中的 provider；空串 = 未配置 */
+  current: string
+  ready: boolean
+  timeout_seconds: number
+  providers: BarcodeProviderInfo[]
+}
+
+/** 第三方识别结果（GET /api/barcode/lookup） */
+export interface BarcodeLookupResult {
+  barcode: string
+  provider: string
+  provider_label: string
+  configured: boolean
+  found: boolean
+  item: {
+    name: string
+    brand: string
+    category: string
+    unit: string
+    image_url: string
+  } | null
+  /** 未配置 / 未接入 / 查不到时的可读提示 */
+  message: string
 }
 
 /** 批量打标签的返回。affected 是实际变化条数，不是选中的商品数 */

@@ -101,10 +101,10 @@ CREATE TABLE IF NOT EXISTS trash (
 );
 CREATE INDEX IF NOT EXISTS idx_trash_deleted ON trash(deleted_at);
 
--- 商品档案（模板）：手动填写，一个商品一个码，入库出库都记在这个码上
+-- 商品档案（模板）：手动填写，统一用包装条码作 SKU 标识，入库出库都记在这个条码上
 CREATE TABLE IF NOT EXISTS skus (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    code            TEXT NOT NULL DEFAULT '',      -- 商品码，如 GQ-7K3M，唯一
+    code            TEXT NOT NULL DEFAULT '',      -- 包装商品条码，非空时唯一；空 = 无条码
     name            TEXT NOT NULL,
     category        TEXT NOT NULL DEFAULT '',
     unit            TEXT NOT NULL DEFAULT '件',
@@ -121,7 +121,7 @@ CREATE INDEX IF NOT EXISTS idx_skus_code ON skus(code);
 CREATE TABLE IF NOT EXISTS items (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     name       TEXT NOT NULL,                 -- 名称，唯一必填
-    barcode    TEXT NOT NULL DEFAULT '',      -- 条码，扫码回填用
+    barcode    TEXT NOT NULL DEFAULT '',      -- 包装条码，扫码/回填用；统一 SKU 后与档案 code 一致
     sku_id     INTEGER NOT NULL DEFAULT 0,    -- 关联商品档案，0 = 手工散装录入
     category   TEXT NOT NULL DEFAULT '',      -- 分类：乳制品 / 冷冻 / 调料……
     qty        REAL NOT NULL DEFAULT 1,       -- 数量，允许小数（0.5 袋）

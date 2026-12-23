@@ -493,9 +493,40 @@ def attach_same_name_items(conn: sqlite3.Connection, name: str, sku_id: int) -> 
     return int(cur.rowcount or 0)
 
 
-def any_sku_code(conn: sqlite3.Connection, code: str) -> bool:
-    """码是否已被占用（自动生成时用，不需要排除自己）。"""
-    return conn.execute("SELECT 1 FROM skus WHERE code = ? LIMIT 1", (code,)).fetchone() is not None
+def attach_same_barcode_items(conn: sqlite3.Connection, barcode: str, sku_id: int) -> int:
+    """把库里同条码的散装条目挂到这个 SKU 下，返回挂过去的条数。"""
+    if not barcode:
+        return 0
+    cur = conn.execute(
+        "UPDATE items SET sku_id = ? WHERE sku_id = 0 AND barcode = ?",
+        (sku_id, barcode),
+    )
+    return int(cur.rowcount or 0)
+
+
+def get_sku_by_item_barcode(conn: sqlite3.Connection, barcode: str) -> dict[str, Any] | None:
+    """
+    兼容老数据：老 SKU 的 code 还是自建码，但它的批次上记过包装条码。
+    扫到/录入这个条码时，仍然应该定位到同一个 SKU。
+    """
+    if not barcode:
+        return None
+    row = conn.execute(
+        "SELECT sku_id FROM items WHERE barcode = ? AND sku_id > 0"
+        " ORDER BY updated_at DESC, id DESC LIMIT 1",
+        (barcode,),
+    ).fetchone()
+    if row is None:
+        return None
+    return get_sku(conn, int(row["sku_id"]))
+
+
+def set_sku_code(conn: sqlite3.Connection, sku_id: int, code: str, updated_at: str) -> None:
+    """给还没有条码的 SKU 补绑包装条码（统一 SKU 时用）。"""
+    conn.execute(
+        "UPDATE skus SET code = ?, updated_at = ? WHERE id = ?",
+        (code, updated_at, sku_id),
+    )
 
 
 def insert_sku(conn: sqlite3.Connection, data: dict[str, Any]) -> int:
