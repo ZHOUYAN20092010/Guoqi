@@ -1227,13 +1227,17 @@ a {
   background: #000;
 }
 
+/* 这里不能 display:none：html5-qrcode 启动时会读容器 clientWidth 给 <video> 设宽，
+   隐藏状态下读到 0，会把视频写成 width: 0px，页面就只剩一个「停止扫码」没有画面。
+   用 height: 0 让它没内容时不可见，但仍保留布局宽度。 */
 .reader:empty {
-  display: none;
+  height: 0;
 }
 
 .reader video {
   display: block;
-  width: 100%;
+  width: 100% !important;
+  max-width: 100%;
 }
 
 .result {

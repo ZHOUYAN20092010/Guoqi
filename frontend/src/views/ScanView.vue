@@ -26,6 +26,7 @@ import BarcodeLookup from '@/components/BarcodeLookup.vue'
 const router = useRouter()
 
 const scanning = ref(false)
+const starting = ref(false)
 const looking = ref(false)
 const busy = ref(false)
 const error = ref('')
@@ -40,12 +41,15 @@ let scanner: Html5Qrcode | null = null
 let flashTimer: ReturnType<typeof setTimeout> | undefined
 
 async function start() {
+  if (starting.value || scanning.value) return
   error.value = ''
   sku.value = null
   missingCode.value = ''
+  starting.value = true
   try {
     // 动态 import：370KB 的扫码库不进首屏包，进这个页面才加载
     const { Html5Qrcode } = await import('html5-qrcode')
+    scanner?.clear()
     scanner = new Html5Qrcode('reader')
     await scanner.start(
       { facingMode: 'environment' },
@@ -59,10 +63,22 @@ async function start() {
     )
     scanning.value = true
   } catch (e) {
+    // 启动失败时把扫码库塞了一半的节点清掉，下次还能重来
+    try {
+      scanner?.clear()
+    } catch {
+      /* 没东西可清就算了 */
+    }
+    scanner = null
+    scanning.value = false
+    const raw = e instanceof Error ? e.message : typeof e === 'string' ? e : ''
+    const reason = raw ? `（${raw}）` : ''
     error.value =
-      e instanceof Error
-        ? `${e.message}（摄像头需要 HTTPS 或 localhost，也可以用下面的手动输入）`
-        : '无法启动摄像头'
+      `无法启动摄像头${reason}。` +
+      '摄像头需要 HTTPS 或 localhost，且不能在受限的内嵌页面里使用；' +
+      '在 HA 侧栏打不开的话，请用浏览器新标签页打开本页面再试，或改用下面的手动输入。'
+  } finally {
+    starting.value = false
   }
 }
 
@@ -264,8 +280,13 @@ function onThirdPartyResult(res: BarcodeLookupResult) {
         </div>
         <p class="empty-title">对准商品条码</p>
         <p class="empty-hint">扫包装上的条码，入库 +1 / 出库 −1</p>
-        <button class="btn btn-primary btn-block" type="button" :disabled="looking" @click="start">
-          {{ looking ? '查询中…' : '开始扫码' }}
+        <button
+          class="btn btn-primary btn-block"
+          type="button"
+          :disabled="looking || starting"
+          @click="start"
+        >
+          {{ looking ? '查询中…' : starting ? '正在启动摄像头…' : '开始扫码' }}
         </button>
       </div>
 
