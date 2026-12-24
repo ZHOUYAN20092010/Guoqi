@@ -322,6 +322,30 @@ export interface BarcodeLookupResult {
   message: string
 }
 
+/** 到期提醒设置（GET/PUT /api/notify/settings） */
+export interface NotifySettings {
+  enabled: boolean
+  /** 离到期还有几天开始提醒；0 = 到期当天 */
+  days: number
+  /** 当前是否连上 HA（才发得出通知） */
+  ha_connected: boolean
+  /** 加载项配置里填的 notify 推送服务，空 = 只发 HA 持久通知 */
+  notify_service: string
+  /** 上次成功提醒的日期 YYYY-MM-DD；空 = 还没提醒过 */
+  last_notified_on: string
+}
+
+/** POST /api/notify/test 的返回 */
+export interface NotifySendResult {
+  sent: boolean
+  /** HA 持久通知（右上角铃铛）是否成功 */
+  persistent: boolean
+  /** notify_service 手机推送是否成功；没配置时为 false */
+  push: boolean
+  /** 失败原因；部分成功时也带具体哪条失败 */
+  error: string
+}
+
 /** 批量打标签的返回。affected 是实际变化条数，不是选中的商品数 */
 export interface BulkTagResult {
   tag_id: number

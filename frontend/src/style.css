@@ -5092,3 +5092,101 @@ button.fab {
     font-size: 0.75rem;
   }
 }
+
+
+/* ---------- 设置页：到期提醒 ---------- */
+
+.notify-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 10px 14px;
+}
+
+.notify-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.notify-sub {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+
+.notify-switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 50px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--fill-strong);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.2s var(--ease);
+}
+
+.notify-switch.is-on {
+  background: var(--green);
+}
+
+.notify-switch:disabled {
+  opacity: 0.45;
+}
+
+.notify-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.2s var(--ease);
+}
+
+.notify-switch.is-on .notify-knob {
+  transform: translateX(20px);
+}
+
+.notify-days-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 覆盖 .field input 的通用全宽样式：这里只要一个小数字框 */
+.notify-days-row input {
+  width: 84px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--fill);
+  font-size: 1rem;
+  text-align: center;
+}
+
+.notify-days-unit {
+  font-size: 0.9375rem;
+  color: var(--text-2);
+}
+
+.notify-save {
+  margin-left: auto;
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 0.875rem;
+}
+
+.notify-test {
+  width: 100%;
+  height: 40px;
+  font-size: 0.9375rem;
+}

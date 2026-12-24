@@ -1507,6 +1507,133 @@ def ui_config(cfg: Any) -> dict[str, Any]:
     return {"soon_days": int(cfg.soon_days)}
 
 
+# ---------------------------------------------------------------------------
+# 到期提醒（HA 通知）
+# ---------------------------------------------------------------------------
+#
+# 设置存在 meta 表里（不改表结构）：
+# - notify_enabled   "1"/"0"，默认开
+# - notify_days      "N"，0 = 到期当天，默认 3，最大 60
+# - notify_last_on   上次成功通知的日期 YYYY-MM-DD，每天最多提醒一次
+#
+# 「离到期多久」口径：days_left <= notify_days（含已过期），
+# 只算在库（status=active）且填了到期日的批次。
+
+NOTIFY_ENABLED_KEY = "notify_enabled"
+NOTIFY_DAYS_KEY = "notify_days"
+NOTIFY_LAST_KEY = "notify_last_on"
+NOTIFY_DEFAULT_DAYS = 3
+NOTIFY_MAX_DAYS = 60
+# 通知正文最多列几条，再多堆在手机上没人看
+NOTIFY_MAX_LINES = 12
+
+
+def get_notify_settings(cfg: Any) -> dict[str, Any]:
+    """读取提醒设置，并带上 HA 是否连通等只读状态给设置页展示。"""
+    with db.connect(cfg.db_path) as conn:
+        enabled_raw = repository.get_meta(conn, NOTIFY_ENABLED_KEY)
+        days_raw = repository.get_meta(conn, NOTIFY_DAYS_KEY)
+        last_raw = repository.get_meta(conn, NOTIFY_LAST_KEY)
+
+    enabled = True if enabled_raw is None else enabled_raw not in ("0", "false", "off")
+    try:
+        days = int(days_raw) if days_raw not in (None, "") else NOTIFY_DEFAULT_DAYS
+    except (TypeError, ValueError):
+        days = NOTIFY_DEFAULT_DAYS
+    days = max(0, min(NOTIFY_MAX_DAYS, days))
+    return {
+        "enabled": enabled,
+        "days": days,
+        "ha_connected": bool(cfg.ha_enabled),
+        "notify_service": getattr(cfg, "notify_service", "") or "",
+        "last_notified_on": last_raw or "",
+    }
+
+
+def update_notify_settings(cfg: Any, data: Any) -> dict[str, Any]:
+    """保存提醒开关 / 提前天数。只校验和写传进来的字段，其他保持原样。"""
+    if not isinstance(data, dict):
+        raise ApiError(400, "请求体必须是对象")
+    updates: dict[str, str] = {}
+    if "enabled" in data:
+        enabled = data["enabled"]
+        if not isinstance(enabled, bool):
+            raise ApiError(400, "enabled 必须是 true 或 false")
+        updates[NOTIFY_ENABLED_KEY] = "1" if enabled else "0"
+    if "days" in data:
+        raw = data["days"]
+        if isinstance(raw, bool):
+            raise ApiError(400, "days 必须是整数")
+        try:
+            days = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise ApiError(400, "days 必须是整数") from exc
+        if not 0 <= days <= NOTIFY_MAX_DAYS:
+            raise ApiError(400, f"days 需在 0 ~ {NOTIFY_MAX_DAYS} 之间")
+        updates[NOTIFY_DAYS_KEY] = str(days)
+    if updates:
+        with db.connect(cfg.db_path) as conn:
+            for key, value in updates.items():
+                repository.set_meta(conn, key, value)
+    return get_notify_settings(cfg)
+
+
+def mark_notified(cfg: Any, day: str) -> None:
+    """记下今天已经提醒过，避免同一天重复通知。"""
+    with db.connect(cfg.db_path) as conn:
+        repository.set_meta(conn, NOTIFY_LAST_KEY, day)
+
+
+def expiry_digest(cfg: Any, days: int) -> dict[str, Any] | None:
+    """
+    汇总「提前 days 天内到期 + 已过期」的在库批次，拼成通知标题和正文。
+    没有可提醒的返回 None。每个批次一行（同名多批都列出来，方便知道要处理几件）。
+    """
+    today = today_str()
+    today_date = date.fromisoformat(today)
+    until = soon_until(today, days)
+    with db.connect(cfg.db_path) as conn:
+        rows = conn.execute(
+            "SELECT name, qty, unit, expire_on FROM items"
+            " WHERE status = 'active' AND expire_on != '' AND expire_on <= ?"
+            " ORDER BY expire_on ASC, id ASC",
+            (until,),
+        ).fetchall()
+
+    if not rows:
+        return None
+
+    expired = 0
+    lines: list[str] = []
+    for row in rows:
+        expire_on = str(row["expire_on"] or "")
+        days_left = (date.fromisoformat(expire_on) - today_date).days
+        if days_left < 0:
+            expired += 1
+            state = f"已过期 {-days_left} 天"
+        elif days_left == 0:
+            state = "今天到期"
+        else:
+            state = f"还剩 {days_left} 天"
+        qty = float(row["qty"] or 0)
+        qty_text = str(int(qty)) if qty == int(qty) else str(round(qty, 2))
+        unit = str(row["unit"] or "")
+        name = str(row["name"] or "")
+        lines.append(f"· {name}（{qty_text} {unit}）{state}，{expire_on} 到期")
+
+    shown = lines[:NOTIFY_MAX_LINES]
+    hidden = len(lines) - len(shown)
+    if hidden > 0:
+        shown.append(f"…… 还有 {hidden} 条没列出")
+    if days > 0:
+        lead = f"以下 {len(rows)} 件商品已过期或将在 {days} 天内到期："
+    else:
+        lead = f"以下 {len(rows)} 件商品今天到期或已经过期："
+    body = "\n".join([lead, *shown, "", "打开「屯屯鼠」查看完整清单。"])
+    title = f"屯屯鼠到期提醒 · {len(rows)} 件"
+    return {"title": title, "message": body, "count": len(rows), "expired": expired}
+
+
 def list_ingredients(cfg: Any) -> dict[str, Any]:
     """
     食材表 + 每项的引用数。

@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import sys
@@ -29,6 +30,7 @@ from aiohttp import web  # noqa: E402
 
 import config  # noqa: E402
 import db  # noqa: E402
+import notifier  # noqa: E402
 import routes  # noqa: E402
 import service  # noqa: E402
 from errors import ApiError  # noqa: E402
@@ -288,12 +290,26 @@ def _setup_static(app: web.Application, static_dir: str) -> None:
 
 
 async def _on_startup(app: web.Application) -> None:
-    """启动钩子：只打一行启动摘要，不打印令牌。"""
+    """启动钩子：打一行启动摘要，并启动到期提醒的后台循环。"""
     cfg: config.Config = app["cfg"]
     log.info(
         "started",
         extra={"port": cfg.port, "db": cfg.db_path, "ha": cfg.ha_enabled},
     )
+    # 到期提醒：后台常驻，每天最多经 HA 发一次通知（见 notifier.py）
+    app["notify_task"] = asyncio.create_task(notifier.notification_loop(app))
+
+
+async def _on_cleanup(app: web.Application) -> None:
+    """关闭钩子：取消后台提醒任务，别让退出时挂着 pending task。"""
+    task = app.get("notify_task")
+    if task is None:
+        return
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -362,6 +378,7 @@ def create_app(cfg: config.Config) -> web.Application:
     _setup_media(app, cfg)
     _setup_static(app, cfg.static_dir)
     app.on_startup.append(_on_startup)
+    app.on_cleanup.append(_on_cleanup)
     return app
 
 

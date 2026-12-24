@@ -10,7 +10,13 @@ import { computed, onMounted, ref } from 'vue'
 
 import { api } from '@/api/client'
 import { useItemsStore } from '@/stores/items'
-import type { BarcodeProvidersPayload, ImportResult, TrashEntry } from '@/types'
+import type {
+  BarcodeProvidersPayload,
+  ImportResult,
+  NotifySendResult,
+  NotifySettings,
+  TrashEntry,
+} from '@/types'
 
 const message = ref('')
 const importError = ref('')
@@ -77,9 +83,91 @@ async function restoreTrash(entry: TrashEntry) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 到期提醒：开关 + 提前几天，每天最多通过 HA 通知一次
+// ---------------------------------------------------------------------------
+const notify = ref<NotifySettings | null>(null)
+const notifyDays = ref(3)
+const notifyBusy = ref(false)
+const notifyTesting = ref(false)
+const notifyMsg = ref('')
+const notifyErr = ref('')
+
+const notifyServiceName = computed(() =>
+  (notify.value?.notify_service || '').replace(/^notify\./, ''),
+)
+
+async function loadNotify() {
+  try {
+    notify.value = await api.get<NotifySettings>('/api/notify/settings')
+    notifyDays.value = notify.value.days
+  } catch (e) {
+    notifyErr.value = e instanceof Error ? e.message : '提醒设置读取失败'
+  }
+}
+
+async function saveNotify(options?: { enabled?: boolean; days?: number }) {
+  if (!notify.value || notifyBusy.value) return
+  const days = options?.days ?? Number(notifyDays.value)
+  if (!Number.isInteger(days) || days < 0 || days > 60) {
+    notifyErr.value = '提前天数要是 0–60 的整数'
+    notifyMsg.value = ''
+    return
+  }
+  notifyBusy.value = true
+  notifyMsg.value = ''
+  notifyErr.value = ''
+  try {
+    const res = await api.put<NotifySettings>('/api/notify/settings', {
+      enabled: options?.enabled ?? notify.value.enabled,
+      days,
+    })
+    notify.value = res
+    notifyDays.value = res.days
+    notifyMsg.value = res.enabled
+      ? `已保存：离到期 ${res.days} 天开始提醒`
+      : '已保存：到期提醒已关闭'
+  } catch (e) {
+    notifyErr.value = e instanceof Error ? e.message : '保存失败'
+  } finally {
+    notifyBusy.value = false
+  }
+}
+
+function toggleNotify() {
+  if (!notify.value) return
+  void saveNotify({ enabled: !notify.value.enabled })
+}
+
+async function testNotify() {
+  if (!notify.value || notifyTesting.value) return
+  notifyTesting.value = true
+  notifyMsg.value = ''
+  notifyErr.value = ''
+  try {
+    const res = await api.post<NotifySendResult>('/api/notify/test')
+    if (res.sent) {
+      if (res.push && res.persistent) {
+        notifyMsg.value = '测试通知已发送：HA 持久通知 + 手机推送都成功'
+      } else if (res.push) {
+        notifyMsg.value = '测试通知已发送到手机（持久通知失败，详见加载项日志）'
+      } else {
+        notifyMsg.value = '测试通知已发送，去 HA 右上角铃铛看看'
+      }
+    } else {
+      notifyErr.value = res.error || '测试通知发送失败'
+    }
+  } catch (e) {
+    notifyErr.value = e instanceof Error ? e.message : '测试通知发送失败'
+  } finally {
+    notifyTesting.value = false
+  }
+}
+
 onMounted(() => {
   void loadTrash()
   void loadProviders()
+  void loadNotify()
 })
 
 /** 选完文件先停在这儿，等用户确认。导入是全量替换，没有回头路 */
@@ -327,20 +415,93 @@ async function confirmImport() {
       </div>
 
       <div class="form-section">
-        <h2 class="form-section-title">提醒</h2>
+        <h2 class="form-section-title">到期提醒</h2>
         <div class="form-group">
-          <div class="list-link">
+          <div class="notify-row">
             <span class="list-icon icon-orange">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M6 9a6 6 0 0 1 12 0c0 4 2 5 2 5H4s2-1 2-5ZM10 20a2 2 0 0 0 4 0" />
               </svg>
             </span>
-            <span class="list-label">HA 每日提醒</span>
-            <span class="list-value">未配置</span>
+            <span class="notify-main">
+              <span class="list-label">开启到期提醒</span>
+              <span class="notify-sub">
+                {{
+                  notify
+                    ? notify.ha_connected
+                      ? '通过 HA 通知，每天最多提醒一次'
+                      : '尚未连接 HA，通知暂时发不出去'
+                    : '读取中…'
+                }}
+              </span>
+            </span>
+            <button
+              class="notify-switch"
+              :class="{ 'is-on': notify?.enabled }"
+              type="button"
+              role="switch"
+              :aria-checked="!!notify?.enabled"
+              :aria-label="notify?.enabled ? '关闭到期提醒' : '开启到期提醒'"
+              :disabled="notifyBusy || !notify"
+              @click="toggleNotify"
+            >
+              <span class="notify-knob" />
+            </button>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="notify-days">离到期还有几天时开始提醒</label>
+            <div class="notify-days-row">
+              <input
+                id="notify-days"
+                v-model.number="notifyDays"
+                type="number"
+                min="0"
+                max="60"
+                step="1"
+                inputmode="numeric"
+                :disabled="notifyBusy || !notify"
+              />
+              <span class="notify-days-unit">天</span>
+              <button
+                class="btn btn-primary notify-save"
+                type="button"
+                :disabled="notifyBusy || !notify"
+                @click="saveNotify()"
+              >
+                {{ notifyBusy ? '保存中…' : '保存' }}
+              </button>
+            </div>
+            <span class="field-hint">
+              0 = 到期当天开始提醒；已过期的也会一起列出。默认提前 3 天，最多 60 天。
+            </span>
+          </div>
+
+          <div class="field">
+            <button
+              class="btn notify-test"
+              type="button"
+              :disabled="notifyTesting || !notify"
+              @click="testNotify"
+            >
+              {{ notifyTesting ? '发送中…' : '发一条测试通知' }}
+            </button>
           </div>
         </div>
+
+        <p v-if="notifyMsg" class="settings-note settings-note-ok">{{ notifyMsg }}</p>
+        <p v-if="notifyErr" class="settings-note settings-note-error">{{ notifyErr }}</p>
+        <p v-if="notify && !notify.ha_connected" class="settings-note settings-note-error">
+          当前没有可用的 HA 连接：加载项内通常自动可用；纯 Docker 部署需要在配置里填 ha_url 和 ha_token。
+        </p>
         <p class="settings-note">
-          默认关闭。在加载项配置里填写 notify_service 后，每天会推送临期与过期清单。
+          默认通过 HA 持久通知发送（HA 右上角铃铛），每天最多一条，同一天不会重复提醒。
+          在加载项配置里填写 notify_service（例如 mobile_app_iphone）后会同时推送到手机。
+        </p>
+        <p v-if="notify?.notify_service || notify?.last_notified_on" class="settings-note">
+          <template v-if="notifyServiceName">手机推送：notify.{{ notifyServiceName }}</template>
+          <template v-if="notify?.notify_service && notify?.last_notified_on"> · </template>
+          <template v-if="notify?.last_notified_on">上次提醒：{{ notify.last_notified_on }}</template>
         </p>
       </div>
     </div>

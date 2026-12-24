@@ -3,7 +3,7 @@
 # slug 从 expiry_keeper_v2 改成 tuntunshu：仓库安装后的完整 ID 是 <仓库ID>_tuntunshu，
 # 和原来的本地加载项 local_expiry_keeper_v2 不同，/data 也各管各的（迁移见 README「部署到 HA」）。
 name: 屯屯鼠
-version: "0.2.3"
+version: "0.3.0"
 slug: tuntunshu
 url: https://github.com/ZHOUYAN20092010/Guoqi
 description: 食物与物品保质期管理（Vue 3 PWA + aiohttp + SQLite）
@@ -27,6 +27,9 @@ options:
   soon_days: 3
   ha_url: ""
   ha_token: ""
+  # 到期提醒通过 HA 通知发送：留空只发 HA 持久通知（铃铛）；
+  # 想推到手机可填 notify 服务名，如 mobile_app_iphone（写 notify.mobile_app_iphone 也行）
+  notify_service: ""
   # 第三方条码识别（可选）。provider 留空 = 不启用；
   # 当前预留 showapi（万维易源，key+secret）与 apizero（极数本源，仅需 key，可写别名 jishu）
   barcode_api_provider: ""
@@ -37,6 +40,7 @@ schema:
   soon_days: int(0,365)
   ha_url: str?
   ha_token: password?
+  notify_service: str?
   barcode_api_provider: str?
   barcode_api_key: str?
   barcode_api_secret: password?

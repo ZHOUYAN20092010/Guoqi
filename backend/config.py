@@ -58,6 +58,8 @@ class Config:
     soon_days: int
     ha_url: str
     ha_token: str
+    # HA 推送用的 notify 服务名（如 mobile_app_iphone）；留空只发 HA 持久通知
+    notify_service: str
     cors_origins: tuple[str, ...]
     # 第三方条码识别：provider 为空 = 不启用；密钥只留在后端，不下发前端
     barcode_api_provider: str
@@ -128,6 +130,7 @@ def load() -> Config:
         soon_days=integer("SOON_DAYS", "soon_days", 3),
         ha_url=ha_url,
         ha_token=ha_token,
+        notify_service=text("NOTIFY_SERVICE", "notify_service"),
         cors_origins=_env_list("CORS_ORIGINS"),
         barcode_api_provider=barcode_provider,
         barcode_api_key=text("BARCODE_API_KEY", "barcode_api_key"),

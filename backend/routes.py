@@ -22,6 +22,7 @@ from aiohttp import web
 
 import db
 import ha_bridge
+import notifier
 import qr
 import service
 from errors import ApiError
@@ -522,6 +523,40 @@ async def get_ui_config(request: web.Request) -> web.Response:
     return web.json_response(service.ui_config(_cfg(request)))
 
 
+# ---------------------------------------------------------------------------
+# 到期提醒设置（通过 HA 通知）
+# ---------------------------------------------------------------------------
+
+
+async def get_notify_settings(request: web.Request) -> web.Response:
+    """GET /api/notify/settings —— 提醒开关、提前天数、HA 是否连通、上次通知日期。"""
+    return web.json_response(service.get_notify_settings(_cfg(request)))
+
+
+async def put_notify_settings(request: web.Request) -> web.Response:
+    """PUT /api/notify/settings —— 保存 {enabled?, days?}，保存后立刻触发一次检查。"""
+    cfg = _cfg(request)
+    result = service.update_notify_settings(cfg, await _json(request))
+    # 刚打开提醒 / 改小天数时，今天还没发过就马上发一条，不用等下一轮轮询
+    notifier.trigger_check(cfg)
+    return web.json_response(result)
+
+
+async def test_notify(request: web.Request) -> web.Response:
+    """POST /api/notify/test —— 立刻发一条测试通知，验证 HA 通知链路是否打通。"""
+    cfg = _cfg(request)
+    settings = service.get_notify_settings(cfg)
+    title = "屯屯鼠 · 测试通知"
+    message = (
+        "通知链路已连通："
+        f"以后会在商品到期前 {settings['days']} 天通过 HA 提醒你。"
+    )
+    result = await ha_bridge.send_notification(
+        cfg, title, message, notification_id="tuntunshu_test"
+    )
+    return web.json_response(result)
+
+
 async def list_ingredient_batches(request: web.Request) -> web.Response:
     """GET /api/ingredients/{id}/batches —— {ingredient, batches, stock}，批次按先到期先出。"""
     return web.json_response(
@@ -670,6 +705,9 @@ def register(app: web.Application) -> None:
     router.add_get("/api/stats/report", get_report)
     router.add_get("/api/stats/ingredient-report", get_ingredient_report)
     router.add_get("/api/config", get_ui_config)
+    router.add_get("/api/notify/settings", get_notify_settings)
+    router.add_put("/api/notify/settings", put_notify_settings)
+    router.add_post("/api/notify/test", test_notify)
     router.add_get("/api/groups", list_groups)
     router.add_post("/api/groups", create_group)
     router.add_patch("/api/groups/{group_id}", update_group)

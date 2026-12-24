@@ -87,7 +87,8 @@ backend/.venv/Scripts/python.exe scripts/seed_demo.py --reset   # 先撤再灌
 | `barcode_api.py` | 第三方条码识别 provider 抽象 + 注册表；已预留万维易源（showapi）、极数本源（apizero）适配器，后续只改这里 | 接入/更换第三方条码识别服务 |
 | `routes.py` | HTTP 控制器：解析请求 → 调 service → 返回 JSON；底部是路由总表 | 加接口、改接口参数 |
 | `qr.py` | 商品条码 → 二维码 SVG（纯 Python，不需要 Pillow） | 改二维码样式/内容 |
-| `ha_bridge.py` | 把汇总写进 4 个 HA 传感器 | 加传感器、改实体属性 |
+| `ha_bridge.py` | 把汇总写进 4 个 HA 传感器；发 HA 通知（持久通知 + 可选 `notify_service` 手机推送） | 加传感器、改实体属性、改通知发送 |
+| `notifier.py` | 到期提醒后台循环：每 10 分钟检查、每天最多发一次、发成功才记当天日期 | 改提醒调度、改检查频率 |
 
 ### 前端 `frontend/src/`
 
@@ -106,7 +107,7 @@ backend/.venv/Scripts/python.exe scripts/seed_demo.py --reset   # 先撤再灌
 | `views/IngredientsView.vue` | **食材管理页**：顶部一行新建（名称 / 别名 / 大类），`?new=1` 时自动聚焦名称框并亮一下新建条（首页「食材录入」就落到这），按大类分组的列表，就地改名/改大类/改别名，删除（被引用时 409），「还有 N 件在库没挂食材 → 试算一下」的自动归类弹层；每行「批次 / 记一批」按食材记多次购买，列出商品档案入库 + 手记的全部在库批次（含购买日期），只给临期批次画进度条 | 改食材词表、名称规则、自动归类、按食材记批次 |
 | `views/PrintView.vue` | **标签打印页**：只列带条码的商品，勾选后 A4 网格排二维码，`window.print()` 走原生打印 | 改贴纸排版、改每页行列 |
 | `views/StatsView.vue` | 统计页：KPI 图标卡、出库趋势、出库分布（分组/品类环形图）、排行、库存构成 | 加图表 |
-| `views/SettingsView.vue` | 导入导出（含商品档案、品牌、标签与食材字典）、商品库 / 品牌管理 / 食材管理入口、第三方条码识别服务状态（只读，不含密钥） | 加设置项 |
+| `views/SettingsView.vue` | 导入导出（含商品档案、品牌、标签与食材字典）、商品库 / 品牌管理 / 食材管理入口、第三方条码识别服务状态（只读，不含密钥）、**到期提醒**（开关 / 提前几天 / 保存 / 测试通知） | 加设置项 |
 | `components/BarcodeLookup.vue` | **商品条码识别方式选择器**：把「本地扫描」（内嵌摄像头，html5-qrcode，扫到即 `v-model:barcode` 写回）和两家第三方接口（万维易源 / 极数本源）并排展示，各按钮带「预留/未配置/可用」小状态；点某家显式带 `provider=` 调 `/api/barcode/lookup`，成功 emit 结果，未配置/未接入原样展示后端 message；扫码页未建档卡片同样展示三选一 | 改条码识别交互或样式 |
 | `components/SideBar.vue` | **左侧栏，四段 + 一组固定入口**：分组（管清单）、标签与品牌（管商品库，品牌按名称平铺，段标题右侧「管理」进 `/brands`）、食材（也管清单，和分组可叠加；按大类分段，大类行点筛整类、右侧箭头只切换该类展开，类下缩进列「现在真有东西」的食材，末行「未归类」，标题右侧「管理」进 `/ingredients`），都能就地改名/删除；底部六格 新建分组/新建标签/商品库/扫码/统计/设置 同级排列。列表区独立滚动，入口始终可见 | 加侧栏入口、改分组或标签交互 |
 | `components/ExpireBar.vue` | **到期进度条**：清单、商品库、录入页预览共用。起点依次取生产日期 → 添加日期 → 入库日；颜色按剩余天数分绿/橙/红 | 改进度口径、改颜色档位 |
@@ -185,6 +186,12 @@ routes.create_item()
 **条码规则**：2~32 位字母、数字或短横线，统一大写、去空格，非空时全局唯一；空字符串表示没有条码。前端的扫码库（html5-qrcode）能识别的 EAN-13 / UPC / Code128 等都落在这个范围里。
 
 **第三方识别（预留口）**：录入页和商品档案页的条码字段旁把「本地扫描 / 万维易源 / 极数本源」全部摊开任选，扫码页未建档卡片也展示全部三种（本地扫描可再扫一个新码，查不到就带着码去新建），点击显式带 `provider=` 调用 `GET /api/barcode/lookup?barcode=...&provider=...`。后端在 `backend/barcode_api.py` 里定义了可插拔的 `BarcodeProvider` 接口，目前注册了「万维易源（showapi）」适配器占位（`implemented=False`，尚未接入具体请求）。以后只要实现 `ShowApiProvider.lookup()`，再在加载项配置里填好 `barcode_api_provider / barcode_api_key / barcode_api_secret` 即可，路由、按钮、配置项都不用改。未配置或未接入时会返回可读的 `message` 直接展示，不会 500。
+
+**到期提醒（HA 通知）**：设置页「到期提醒」可开关、设置**离到期还有几天时开始提醒**（0–60，0 = 到期当天，默认 3），以及发一条测试通知。
+- 判定口径：只算在库（`status=active`）且填了到期日的批次，`expire_on <= 今天 + days`（含已过期）；没有可提醒的就不发。
+- 发送方式：默认调 HA `POST /api/services/persistent_notification/create`（HA 右上角铃铛里的持久通知，`notification_id=tuntunshu_expiry`，同名覆盖不会越堆越多）；在加载项配置里填了 `notify_service`（如 `mobile_app_iphone`，写 `notify.mobile_app_iphone` 也行）时再调 `/api/services/notify/{service}` 推到手机。
+- 频控：`meta` 表记 `notify_last_on`，**每天最多成功发一次**；保存设置后会立刻检查一次（当天还没发过就马上发），平时由 `notifier.py` 启动 10 秒后先查一次、之后每 10 分钟轮询。
+- 设置存在 `meta` 表（`notify_enabled` / `notify_days`），不用改加载项配置或重启；只有 `notify_service` 在加载项配置（`options.notify_service` 或环境变量 `NOTIFY_SERVICE`）里填。
 
 **入库（+1）**：按商品档案新建一条 `items`，`expire_on = 购买日 + shelf_life_days`（档案里填 0 就不算，留空）。请求里带了 `expire_on` 就以请求为准（包装上印的日期更准）。**购买日来自 `added_on`，不传才是今天**——补录上周买的牛奶，到期日必须跟着购买日走，不能凭空多活一周。「记录购买」弹层里购买日、到期日、生产日是这一批各自的，不写回商品档案；同一商品隔几天再买就是新的一条批次。
 
@@ -477,6 +484,9 @@ routes.create_item()
 | PATCH | `/api/options/{id}` | 改名。**会连带 UPDATE items / skus 上同名文本**，返回 `changed` = 一起改掉的记录数 |
 | DELETE | `/api/options/{id}` | 删候选；还有记录在用时 409，不会把记录上的分类抹掉 |
 | GET | `/api/config` | 前端只读配置 `{soon_days}`；进度条是否显示、清单页「临期」筛选共用这个门槛，配置在加载项 options 里改 |
+| GET | `/api/notify/settings` | 到期提醒设置 `{enabled, days, ha_connected, notify_service, last_notified_on}` |
+| PUT | `/api/notify/settings` | 保存 `{enabled?, days?}`；`days` 为 0–60 的整数，非法 400；保存后会立刻触发一次提醒检查 |
+| POST | `/api/notify/test` | 立刻发测试通知 `屯屯鼠 · 测试通知`，返回 `{sent, persistent, push, error}`；未连 HA 时 `sent=false` 并在 `error` 说明 |
 | GET | `/api/ingredients` | 食材字典：`{ingredients: [{id,name,kind,aliases,unit,sort,item_count,sku_count}], kinds, untagged}`；`item_count` 是在库批次数、`sku_count` 是商品档案数；按 `INGREDIENT_KINDS` 固定顺序分组，不按拼音/字节 |
 | POST | `/api/ingredients` | 新建 `{name, kind, aliases, unit}`；名字过 `INGREDIENT_NAME_RE`（中文/字母/数字，≤8 字），大类必须在内置 10 类里；重名不报错，返回已有那条并带 `created: false` |
 | PATCH | `/api/ingredients/{id}` | 改名 / 改大类 / 改别名；改名的唯一性同样校验 |
@@ -786,9 +796,9 @@ ha supervisor restart      # 只重启 supervisor，HA 核心和其它加载项�
 在仓库根目录构建即可（多阶段会把前端一起打进去，不需要先 `npm run build`）：
 
 ```bash
-docker build -t tuntunshu:0.2.3 .
+docker build -t tuntunshu:0.3.0 .
 docker run -d --name tuntunshu --restart unless-stopped \
-  -p 8100:8100 -v /srv/tuntunshu-data:/data tuntunshu:0.2.3
+  -p 8100:8100 -v /srv/tuntunshu-data:/data tuntunshu:0.3.0
 ```
 
 这种跑法拿不到 `SUPERVISOR_TOKEN`，HA 传感器推不上去，要在加载项配置里手动填 `ha_url`
@@ -956,7 +966,7 @@ powershell -c "(Get-NetIPAddress -AddressFamily IPv4).IPAddress"   # 或 ipconfi
 - **打印只做了 A4 3 列**：50×30mm 这类标签机纸、以及整页起始位置的偏移还没做成可选项。要支持就在 `@media print` 里换一套 `@page` 和网格。
 - **设置页缺「载入示例数据 / 清空数据」**：现在清空只能导入一份空备份。
 - **HA 传感器没有分组/标签维度**：只有总数、临期、过期、最近到期。要按冷藏室/冷冻层分开推送，得在 `ha_bridge.py` 里按 group 再算一轮。
-- **HA 每日提醒未接线**：`notify_service` 配置项还没实现，设置页那行固定显示「未配置」。
+- **到期提醒不指定钟点**：每天第一次检查（启动后约 10 秒，或之后每 10 分钟轮询）时就发，想固定在早上 8 点提醒得再加时间判定。
 
 ---
 
