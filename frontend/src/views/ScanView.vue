@@ -262,7 +262,7 @@ function onThirdPartyResult(res: BarcodeLookupResult) {
         <button class="btn btn-primary btn-block" type="button" @click="createFromCode">
           用这个码新建商品
         </button>
-        <BarcodeLookup :barcode="missingCode" block @result="onThirdPartyResult" />
+        <BarcodeLookup :barcode="missingCode" :local-scan="false" block @result="onThirdPartyResult" />
       </div>
       <div class="stock-links">
         <button class="link link-btn" type="button" @click="start">重新扫码</button>

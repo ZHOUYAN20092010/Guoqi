@@ -484,6 +484,12 @@ watch(
   { immediate: true },
 )
 
+/** 本地扫描到条码：条码框已由 v-model 写入，清掉之前残留的报错即可 */
+function onLocalScanned(code: string) {
+  form.code = code.toUpperCase()
+  error.value = ''
+}
+
 /** 第三方识别成功：把识别到的名称 / 品类 / 单位 / 品牌填进表单 */
 function onBarcodeLookupResult(res: BarcodeLookupResult) {
   const item = res.item
@@ -755,7 +761,11 @@ function goBack() {
             <span class="field-hint">
               统一用包装条码识别商品，不再自动生成码；没有条码的商品可以留空
             </span>
-            <BarcodeLookup :barcode="form.code" @result="onBarcodeLookupResult" />
+            <BarcodeLookup
+              v-model:barcode="form.code"
+              @result="onBarcodeLookupResult"
+              @scanned="onLocalScanned"
+            />
           </div>
 
           <div class="field">

@@ -349,6 +349,11 @@ async function prefillByBarcode(barcode: string) {
   }
 }
 
+/** 本地扫描到条码：等同手动填了条码，接着按统一 SKU / 本地历史回填一遍 */
+function onLocalScanned(code: string) {
+  void prefillByBarcode(code)
+}
+
 /** 第三方识别成功：把识别到的名称 / 品类 / 单位填进表单，数量日期不动 */
 function onBarcodeLookupResult(res: BarcodeLookupResult) {
   const item = res.item
@@ -880,7 +885,11 @@ function goBack() {
             <span class="field-hint">
               保存时按条码归到同一个商品档案；没有条码的散装商品可以留空
             </span>
-            <BarcodeLookup :barcode="form.barcode" @result="onBarcodeLookupResult" />
+            <BarcodeLookup
+              v-model:barcode="form.barcode"
+              @result="onBarcodeLookupResult"
+              @scanned="onLocalScanned"
+            />
           </div>
         </details>
       </section>
