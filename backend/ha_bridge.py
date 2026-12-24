@@ -19,7 +19,7 @@ from typing import Any
 
 import aiohttp
 
-log = logging.getLogger("expiry.ha")
+log = logging.getLogger("tuntunshu.ha")
 
 TIMEOUT = aiohttp.ClientTimeout(total=8)
 

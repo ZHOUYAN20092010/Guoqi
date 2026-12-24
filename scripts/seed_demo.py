@@ -414,7 +414,7 @@ def clear() -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="给过期啦灌演示数据")
+    parser = argparse.ArgumentParser(description="给屯屯鼠灌演示数据")
     parser.add_argument("--clear", action="store_true", help="撤掉上次灌进去的数据")
     parser.add_argument("--reset", action="store_true", help="先撤再灌")
     args = parser.parse_args()

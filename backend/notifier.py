@@ -25,7 +25,7 @@ from typing import Any
 import ha_bridge
 import service
 
-log = logging.getLogger("expiry.notify")
+log = logging.getLogger("tuntunshu.notify")
 
 # 轮询间隔：提醒精确到天，10 分钟足够，也避免失败时频繁打 HA
 CHECK_INTERVAL = 600

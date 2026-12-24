@@ -35,7 +35,7 @@ import routes  # noqa: E402
 import service  # noqa: E402
 from errors import ApiError  # noqa: E402
 
-log = logging.getLogger("expiry")
+log = logging.getLogger("tuntunshu")
 
 # Windows 控制台默认可能是 GBK，日志里有中文会炸，这里强制 UTF-8
 if hasattr(sys.stdout, "reconfigure"):

@@ -112,7 +112,7 @@ process.on('exit', () => {
 const ip = lanIP()
 
 console.log(`
-${C.cyan}保质期管家 · 开发环境${C.reset}
+${C.cyan}屯屯鼠 · 开发环境${C.reset}
 
   后端    ${C.dim}http://127.0.0.1:8100${C.reset}
   电脑看  ${C.dim}http://127.0.0.1:5173${C.reset}

@@ -1,6 +1,6 @@
 # 屯屯鼠
 
-跑在 Home Assistant 上的食物/物品保质期管理应用（以前叫「仓鼠囤 / 保质期管家」，现在统一叫**屯屯鼠**）。前端是 Vue 3 PWA，后端是 Python + aiohttp + SQLite，打包成 HA 加载项，用**独立端口 + 自有子域名**作为主入口（不走 ingress，因为相机和 PWA 都需要顶层页面）。
+跑在 Home Assistant 上的食物/物品保质期管理应用**屯屯鼠**。前端是 Vue 3 PWA，后端是 Python + aiohttp + SQLite，打包成 HA 加载项，用**独立端口 + 自有子域名**作为主入口（不走 ingress，因为相机和 PWA 都需要顶层页面）。
 
 ---
 
@@ -661,7 +661,7 @@ stock_logs(           -- 库存流水：每次入库/出库一行，统计页的
 > 为什么 slug 改成了 `tuntunshu`：旧的本地加载项完整 ID 是 `local_expiry_keeper_v2`，仓库版是 `<仓库ID>_tuntunshu`。
 > Supervisor 按完整 ID 分 `/data`，所以两个是独立加载项、可以并存——**先别卸载旧的**，数据搬完再清。
 
-### 2. 从旧的本地版（仓鼠囤 / 保质期管家）搬数据
+### 2. 从旧的本地版搬数据
 
 旧版的 `/data` 不会自动带到新版，用浏览器就能搬走大部分数据：
 

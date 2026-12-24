@@ -27,7 +27,7 @@ import qr
 import service
 from errors import ApiError
 
-log = logging.getLogger("expiry.api")
+log = logging.getLogger("tuntunshu.api")
 
 
 # ---------------------------------------------------------------------------
