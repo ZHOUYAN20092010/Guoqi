@@ -796,9 +796,9 @@ ha supervisor restart      # 只重启 supervisor，HA 核心和其它加载项�
 在仓库根目录构建即可（多阶段会把前端一起打进去，不需要先 `npm run build`）：
 
 ```bash
-docker build -t tuntunshu:0.3.0 .
+docker build -t tuntunshu:0.3.1 .
 docker run -d --name tuntunshu --restart unless-stopped \
-  -p 8100:8100 -v /srv/tuntunshu-data:/data tuntunshu:0.3.0
+  -p 8100:8100 -v /srv/tuntunshu-data:/data tuntunshu:0.3.1
 ```
 
 这种跑法拿不到 `SUPERVISOR_TOKEN`，HA 传感器推不上去，要在加载项配置里手动填 `ha_url`

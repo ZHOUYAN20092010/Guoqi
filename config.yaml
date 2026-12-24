@@ -3,7 +3,7 @@
 # slug 从 expiry_keeper_v2 改成 tuntunshu：仓库安装后的完整 ID 是 <仓库ID>_tuntunshu，
 # 和原来的本地加载项 local_expiry_keeper_v2 不同，/data 也各管各的（迁移见 README「部署到 HA」）。
 name: 屯屯鼠
-version: "0.3.0"
+version: "0.3.1"
 slug: tuntunshu
 url: https://github.com/ZHOUYAN20092010/Guoqi
 description: 食物与物品保质期管理（Vue 3 PWA + aiohttp + SQLite）

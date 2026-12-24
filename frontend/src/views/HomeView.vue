@@ -404,7 +404,7 @@ async function deleteSelected() {
       <button class="btn btn-ghost" type="button" @click="runSearch">搜索</button>
     </div>
 
-    <div class="segmented" role="tablist" aria-label="筛选">
+    <div class="segmented home-tabs" role="tablist" aria-label="筛选">
       <button
         v-for="tab in tabs"
         :key="tab.key"

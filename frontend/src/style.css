@@ -235,10 +235,18 @@ a {
 
 .page-head {
   display: flex;
-  align-items: flex-end;
+  /* 右侧动作 / 分段控件跟标题对齐，而不是掉到副标题那一行；
+     标题与 32px 高的胶囊差 3.8px，下面给动作补 2px 让两者视觉居中 */
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
   margin: 8px 0 18px;
+}
+
+.page-head > .head-actions,
+.page-head > .head-link,
+.page-head > .segmented {
+  margin-top: 2px;
 }
 
 .title {
@@ -294,6 +302,15 @@ a {
   align-items: center;
   gap: 10px;
   margin-bottom: 14px;
+}
+
+/* 搜索行里的「搜索 / 查询」按钮：和 38px 的输入框同高，
+   不然 44px 的 .btn 会把整行撑高，输入框上下各多出 3px 空 */
+.search > .btn {
+  flex: 0 0 auto;
+  height: 38px;
+  padding: 0 10px;
+  font-size: 0.9375rem;
 }
 
 /* 首页顶部的过期 / 临期提醒。两个胶囊并排，点一下切到对应筛选 */
@@ -430,6 +447,13 @@ a {
     0 3px 8px rgba(0, 0, 0, 0.12),
     0 0 0 0.5px rgba(0, 0, 0, 0.04);
   font-weight: 600;
+}
+
+/* 清单页的筛选条：原来下面直接贴 .item-list，间距为 0，
+   分段控件和第一张卡片连成一块，像卡片挂在筛选条上。
+   给 14px 和「搜索框 → 筛选条」的间距保持一致 */
+.home-tabs {
+  margin-bottom: 14px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -1913,7 +1937,9 @@ a {
 .side-toggle {
   position: fixed;
   top: max(10px, env(safe-area-inset-top));
-  left: max(12px, calc(50% - 268px));
+  /* 左边缘和内容列对齐（内容列 = 居中 560 壳 + 16px 内边距 ⇒ 50% - 264px），
+     原来写 12px 会比标题/卡片突出去 4px */
+  left: max(16px, calc(50% - 264px));
   z-index: 15;
   display: inline-flex;
   align-items: center;
@@ -2548,9 +2574,10 @@ a {
     padding-top: max(76px, calc(max(10px, env(safe-area-inset-top)) + 50px));
   }
 
-  /* 抽屉开关贴着内容列左边，别跟着视口跑到屏幕最左 */
+  /* 抽屉开关贴着内容列左边，别跟着视口跑到屏幕最左。
+     平板档内容列 = 居中 860 壳 + 24px 内边距 ⇒ 50% - 430px + 24px */
   .side-toggle {
-    left: max(16px, calc(50% - 430px + 8px));
+    left: max(16px, calc(50% - 406px));
   }
 
   .tabbar {
