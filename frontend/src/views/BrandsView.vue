@@ -11,7 +11,8 @@
 
   【分类为什么是下拉】和单位同一个理由：手打的分类会分裂成「乳品 / 乳制品」两组，
   而分类在这里唯一的作用就是分组，同义不同名等于没分组。
-  下拉的候选取「预设 + 库里已有的」，导入进来的旧分类不会丢。
+  下拉候选和「分类与位置」共用同一份后端字典（store.categories），
+  在那一页新建 / 改名 / 删除分类后这里跟着变；已有品牌上的旧分类兜底保留。
 
   【删除语义】删品牌只是把商品上的 brand_id 归零（变成无品牌），商品不删。
   页面上要写清楚，否则用户会以为连商品一起没了。
@@ -22,12 +23,11 @@ import { storeToRefs } from 'pinia'
 import { RouterLink } from 'vue-router'
 
 import { api } from '@/api/client'
-import { brandCategoryOptions } from '@/data/options'
 import { useItemsStore } from '@/stores/items'
 import type { Brand } from '@/types'
 
 const store = useItemsStore()
-const { brands, brandsError } = storeToRefs(store)
+const { brands, brandsError, categories: optionCategories } = storeToRefs(store)
 
 const loading = ref(true)
 /** 任一写操作进行中：按钮统一禁用，避免连点建出两个同名品牌 */
@@ -61,11 +61,20 @@ function showFlash(text: string) {
 
 onBeforeUnmount(() => clearTimeout(flashTimer))
 
-/** 分类候选：预设在前，库里已有的追加在后（兼容旧备份里的自定义分类） */
+/**
+ * 分类候选：直接读「分类与位置」维护的字典，顺序也按字典顺序；
+ * 品牌上还挂着但字典里已经没有的旧分类追加在后，避免编辑时选不到原值。
+ */
 const categories = computed(() => {
-  const seen = new Set<string>(brandCategoryOptions)
-  for (const brand of brands.value) if (brand.category) seen.add(brand.category)
-  return [...seen]
+  const list = optionCategories.value.map((o) => o.name)
+  const seen = new Set(list)
+  for (const brand of brands.value) {
+    if (brand.category && !seen.has(brand.category)) {
+      seen.add(brand.category)
+      list.push(brand.category)
+    }
+  }
+  return list
 })
 
 /** 品牌数覆盖的商品档案数，页头副标题用 */
@@ -74,11 +83,10 @@ const covered = computed(() => brands.value.reduce((sum, b) => sum + b.count, 0)
 /**
  * 按分类分组。
  *
- * 顺序以 brandCategoryOptions 为准（乳品/饮料/粮油…），那是人习惯的找法；
- * 不在预设里的分类排在后面，未分类沉底。
+ * 顺序跟分类字典一致（就是上面候选列表的顺序），字典外的旧分类靠后，未分类沉底。
  */
 const groups = computed(() => {
-  const order = new Map(brandCategoryOptions.map((name, index) => [name, index]))
+  const order = new Map(categories.value.map((name, index) => [name, index]))
   const map = new Map<string, Brand[]>()
   for (const brand of brands.value) {
     const key = brand.category || ''
@@ -94,8 +102,8 @@ const groups = computed(() => {
     }))
     .sort(
       (a, b) =>
-        (a.name ? (order.get(a.name) ?? 90) : 999) -
-          (b.name ? (order.get(b.name) ?? 90) : 999) ||
+        (a.name ? (order.get(a.name) ?? categories.value.length) : 999) -
+          (b.name ? (order.get(b.name) ?? categories.value.length) : 999) ||
         a.name.localeCompare(b.name, 'zh'),
     )
 })
@@ -213,8 +221,9 @@ async function confirmDelete() {
 }
 
 onMounted(async () => {
-  // App.vue 挂载时已经拉过一次，这里再拉是保证进页面看到的不是旧数据（很便宜）
-  await store.fetchBrands()
+  // App.vue 挂载时已经拉过一次，这里再拉是保证进页面看到的不是旧数据（很便宜）；
+  // 分类字典也一起刷新，免得别处刚建 / 删的分类没反映到下拉
+  await Promise.all([store.fetchBrands(), store.fetchOptions()])
   loading.value = false
 })
 </script>

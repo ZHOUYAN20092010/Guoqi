@@ -22,13 +22,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
 import { assetUrl } from '@/utils/base'
-import {
-  brandCategoryOptions,
-  dateStr,
-  daysLeft,
-  isSoonExpire,
-  unitOptions,
-} from '@/data/options'
+import { dateStr, daysLeft, isSoonExpire, unitOptions } from '@/data/options'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useItemsStore } from '@/stores/items'
 import type { BarcodeLookupResult, Brand, Sku, StockResult, UploadResult } from '@/types'
@@ -354,13 +348,20 @@ async function createBrand() {
   }
 }
 
-/** 现有品牌分类去重，给「新建品牌」的分类下拉做候选 */
+/**
+ * 新建品牌的分类候选：与「分类与位置」共用后端字典（store.categories），
+ * 那边新建 / 改名 / 删除后这里跟着变；已有品牌上的旧分类兜底保留。
+ */
 const brandCategories = computed(() => {
-  const seen = new Set<string>(brandCategoryOptions)
+  const list = store.categories.map((o) => o.name)
+  const seen = new Set(list)
   for (const brand of store.brands) {
-    if (brand.category) seen.add(brand.category)
+    if (brand.category && !seen.has(brand.category)) {
+      seen.add(brand.category)
+      list.push(brand.category)
+    }
   }
-  return [...seen]
+  return list
 })
 
 // ---------------------------------------------------------------------------
@@ -435,6 +436,7 @@ async function load(id: number) {
 onMounted(() => {
   void store.fetchGroups()
   void store.fetchTags()
+  void store.fetchOptions()
   void store.fetchBrands().then(() => {
     if (pendingBrandName.value && !form.brand_id) applyPendingBrand()
   })

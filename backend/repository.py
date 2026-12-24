@@ -1333,7 +1333,7 @@ def _option_column(kind: str) -> str:
 
 def list_options(conn: sqlite3.Connection, kind: str = "") -> list[dict[str, Any]]:
     """
-    候选列表，附带各自被多少条记录引用（items + skus）。
+    候选列表，附带各自被多少条记录引用（items + skus；分类还包括品牌）。
 
     count 用来提示「删了这个还有 N 条在用」，也方便管理页按用得多的排前面。
     """
@@ -1341,8 +1341,9 @@ def list_options(conn: sqlite3.Connection, kind: str = "") -> list[dict[str, Any
         SELECT options.id, options.kind, options.name, options.sort,
                CASE options.kind
                  WHEN 'category' THEN
-                   (SELECT COUNT(*) FROM items WHERE items.category = options.name) +
-                   (SELECT COUNT(*) FROM skus  WHERE skus.category  = options.name)
+                   (SELECT COUNT(*) FROM items  WHERE items.category  = options.name) +
+                   (SELECT COUNT(*) FROM skus   WHERE skus.category   = options.name) +
+                   (SELECT COUNT(*) FROM brands WHERE brands.category = options.name)
                  ELSE
                    (SELECT COUNT(*) FROM items WHERE items.location = options.name) +
                    (SELECT COUNT(*) FROM skus  WHERE skus.location  = options.name)
@@ -1419,10 +1420,13 @@ def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
 def count_option_usage(conn: sqlite3.Connection, kind: str, name: str) -> int:
     """这个候选被多少条记录引用。删之前要先问一句。"""
     column = _option_column(kind)
+    # 品牌分类和商品分类共用 category 字典：品牌也按 category 文本挂靠
+    brand_sql = " + (SELECT COUNT(*) FROM brands WHERE category = ?)" if kind == "category" else ""
+    args = (name, name, name) if kind == "category" else (name, name)
     row = conn.execute(
         f"SELECT (SELECT COUNT(*) FROM items WHERE {column} = ?)"
-        f"     + (SELECT COUNT(*) FROM skus  WHERE {column} = ?)",
-        (name, name),
+        f"     + (SELECT COUNT(*) FROM skus  WHERE {column} = ?)" + brand_sql,
+        args,
     ).fetchone()
     return int(row[0])
 
@@ -1442,6 +1446,11 @@ def rename_option_values(
     changed += conn.execute(
         f"UPDATE skus SET {column} = ? WHERE {column} = ?", (new, old)
     ).rowcount
+    if kind == "category":
+        # 品牌分类候选也来自这张字典，改名时品牌上的文本一起改
+        changed += conn.execute(
+            "UPDATE brands SET category = ? WHERE category = ?", (new, old)
+        ).rowcount
     return int(changed)
 
 
@@ -1453,12 +1462,18 @@ def distinct_option_values(conn: sqlite3.Connection, kind: str) -> list[dict[str
     否则用户升级后会发现下拉里选不到自己明明在用的分类。
     """
     column = _option_column(kind)
+    brand_union = (
+        " UNION ALL SELECT category AS value FROM brands WHERE category != ''"
+        if kind == "category"
+        else ""
+    )
     rows = conn.execute(
         f"""
         SELECT value AS name, COUNT(*) AS count FROM (
             SELECT {column} AS value FROM items WHERE {column} != ''
             UNION ALL
             SELECT {column} AS value FROM skus WHERE {column} != ''
+            {brand_union}
         )
         GROUP BY value
         ORDER BY count DESC, value ASC

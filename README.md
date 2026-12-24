@@ -115,7 +115,7 @@ backend/.venv/Scripts/python.exe scripts/seed_demo.py --reset   # 先撤再灌
 | `components/TabBar.vue` | 底部导航，`tabs` 数组（≥1200 自动隐藏）。形态是**离底 12 的悬浮胶囊**（实底 + 阴影 + 顶部圆角，当前项带淡底），并带一个 `.tabbar-scrim` 渐隐垫层吃掉浮岛下那条缝。改宽度上限、加渐隐都在这两处 | 加/减底部入口 |
 | `components/CreateSheet.vue` | **录入选择层**：底部抽屉（桌面居中），两个入口——商品录入 `/item/new`、食材录入 `/ingredients?new=1`；Esc 与点遮罩关闭，打开时锁背景滚动。类名统一 `create-` 前缀，**不要用 `.sheet`**（打印页的标签网格占着这个名字） | 加一种录入方式、改入口文案 |
 | `stores/items.ts` | 清单状态（筛选、列表、加载态）+ 分组 + 标签 + 品牌（`brands` / `activeBrand` / `brandsError` / `skuRevision`）+ 食材（`ingredients` / `activeIngredient` / `activeIngredientKind` / `ingredientGroups` / `untaggedCount`，和分组可叠加，大类与单个食材互斥）+ 分类位置候选（`categories` / `locations`） | 加前端状态 |
-| `data/options.ts` | 单位候选、品牌分类、快速日期、`dateStr()` / `daysLeft()` / `expireProgress()`；物品页和商品页共用。**分类和位置不在这里**，走 `/api/options` | 加一个常用单位或日期快捷项 |
+| `data/options.ts` | 单位候选、快速日期、`dateStr()` / `daysLeft()` / `expireProgress()`；物品页和商品页共用。**分类、位置、品牌分类都不在这里**，统一走 `/api/options` | 加一个常用单位或日期快捷项 |
 | `api/client.ts` | 类型化 fetch：4xx 不重试、5xx 重试 3 次、统一 `ApiError` | 加认证头、改重试策略 |
 | `types/index.ts` | 前后端共享的数据结构（手写） | 改字段时必须同步 |
 | `style.css` | 全局 CSS 变量 + 通用类，跟随系统深浅色 | 改主题、加通用类 |
@@ -479,10 +479,10 @@ routes.create_item()
 | POST | `/api/brands` | 新建品牌 `{name, category}`；重名返回已有的那个（顺手补分类），不报错 |
 | PATCH | `/api/brands/{id}` | 改名 / 改分类；商品上存的是 id，改完所有商品自动跟着变 |
 | DELETE | `/api/brands/{id}` | 商品变「无品牌」，商品不删；返回 `{deleted, detached}` |
-| GET | `/api/options` | 分类 / 位置候选：`{categories: [{id,kind,name,sort,count}], locations: [...]}`，`count` = 被多少条 items+skus 引用 |
+| GET | `/api/options` | 分类 / 位置候选：`{categories: [{id,kind,name,sort,count}], locations: [...]}`，`count` = 被多少条 items+skus（分类还含 brands）引用；品牌分类下拉也读这份 categories |
 | POST | `/api/options` | 新建候选 `{kind: 'category'\|'location', name}`；重名返回已有的那条 |
-| PATCH | `/api/options/{id}` | 改名。**会连带 UPDATE items / skus 上同名文本**，返回 `changed` = 一起改掉的记录数 |
-| DELETE | `/api/options/{id}` | 删候选；还有记录在用时 409，不会把记录上的分类抹掉 |
+| PATCH | `/api/options/{id}` | 改名。**会连带 UPDATE items / skus 上同名文本（分类还会更新 brands.category）**，返回 `changed` = 一起改掉的记录数 |
+| DELETE | `/api/options/{id}` | 删候选；还有 items / skus / brands 在用时 409，不会把记录上的分类抹掉 |
 | GET | `/api/config` | 前端只读配置 `{soon_days}`；进度条是否显示、清单页「临期」筛选共用这个门槛，配置在加载项 options 里改 |
 | GET | `/api/notify/settings` | 到期提醒设置 `{enabled, days, ha_connected, notify_service, last_notified_on}` |
 | PUT | `/api/notify/settings` | 保存 `{enabled?, days?}`；`days` 为 0–60 的整数，非法 400；保存后会立刻触发一次提醒检查 |
@@ -541,7 +541,7 @@ skus(
 
 brands(
   id, name,           -- 品牌名唯一，如「伊利」
-  category,           -- 品牌分类，如「乳品」。侧栏按它给品牌归组
+  category,           -- 品牌分类，取值来自 options(kind='category')；侧栏按它给品牌归组
   sort, created_at
 )
 
@@ -629,7 +629,7 @@ stock_logs(           -- 库存流水：每次入库/出库一行，统计页的
 
 旧备份（`version` 缺省、只有 `items`）照样能导，此时商品档案和标签**保持不动**——不然用户误点一次旧备份，辛苦填的商品就没了。`version ≤ 3` 的备份没有 `brands` 段，导入后商品全部变成「无品牌」；`version ≤ 4` 的没有 `produced_on`，导入后生产日期为空（进度条退回入库日）；`version ≤ 5` 的没有 `options`，导入后按记录里的值自动收编进字典；`version ≤ 6` 的没有 `ingredients` 段，导入后食材字典和所有 `ingredient_id` **保持原样**（不会因为导了老备份就丢掉整理好的食材）。其余照常。
 
-**分类和位置为什么是「字典表 + 文本字段」**：`items` / `skus` 上存的仍然是文本（统计、导出、HA 传感器全按文本读，改成 id 是一次大迁移），`options` 表只管两件事——下拉里有哪些候选、改名时把同名文本一起改掉。启动时会自动把库里已有但不在候选里的值收编进来，所以老库升级后不会出现「选不到自己在用的分类」。手机上的表单用 `<select>` 而不是 `<input list>`：datalist 在 iOS Safari / 微信内置浏览器里大多不弹候选，看起来就像个改不动的输入框。
+**分类和位置为什么是「字典表 + 文本字段」**：`items` / `skus` / `brands` 上存的仍然是文本（统计、导出、HA 传感器全按文本读，改成 id 是一次大迁移），`options` 表只管两件事——下拉里有哪些候选、改名时把同名文本一起改掉。品牌分类和商品分类共用同一份 `category` 字典：新建 / 改名 / 删除后，品牌管理页和商品档案页的「新建品牌」下拉会立即跟着更新。启动时会自动把库里已有但不在候选里的值收编进来，所以老库升级后不会出现「选不到自己在用的分类」。手机上的表单用 `<select>` 而不是 `<input list>`：datalist 在 iOS Safari / 微信内置浏览器里大多不弹候选，看起来就像个改不动的输入框。
 
 ---
 
@@ -796,9 +796,9 @@ ha supervisor restart      # 只重启 supervisor，HA 核心和其它加载项�
 在仓库根目录构建即可（多阶段会把前端一起打进去，不需要先 `npm run build`）：
 
 ```bash
-docker build -t tuntunshu:0.3.2 .
+docker build -t tuntunshu:0.3.3 .
 docker run -d --name tuntunshu --restart unless-stopped \
-  -p 8100:8100 -v /srv/tuntunshu-data:/data tuntunshu:0.3.2
+  -p 8100:8100 -v /srv/tuntunshu-data:/data tuntunshu:0.3.3
 ```
 
 这种跑法拿不到 `SUPERVISOR_TOKEN`，HA 传感器推不上去，要在加载项配置里手动填 `ha_url`
