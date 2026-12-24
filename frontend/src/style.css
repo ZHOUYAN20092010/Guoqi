@@ -1981,6 +1981,18 @@ a {
   padding-top: max(56px, calc(max(10px, env(safe-area-inset-top)) + 50px));
 }
 
+/* 嵌在 HA 的 ingress 面板（iframe）里：外层 HA 顶栏已经让开了状态栏，
+   iOS 却仍会报 env(safe-area-inset-top)≈59px，按它留白会在「全部分组」
+   上面空出一大块。这里把顶部安全区按 0 算，和普通手机浏览器直开一致：
+   抽屉开关 top 10，内容 padding-top 56（按钮 34 + top 10 + 12 间距）。 */
+html.is-embedded .side-toggle {
+  top: 10px;
+}
+
+html.is-embedded .app-shell.has-toggle .app-main {
+  padding-top: 56px;
+}
+
 .app-side {
   position: fixed;
   top: 0;
@@ -2572,6 +2584,11 @@ a {
 
   .app-shell.has-toggle .app-main {
     padding-top: max(76px, calc(max(10px, env(safe-area-inset-top)) + 50px));
+  }
+
+  /* HA 面板里顶部安全区同样按 0 算（见基础样式里的 html.is-embedded） */
+  html.is-embedded .app-shell.has-toggle .app-main {
+    padding-top: 76px;
   }
 
   /* 抽屉开关贴着内容列左边，别跟着视口跑到屏幕最左。
