@@ -1,0 +1,6 @@
+# HA「加载项仓库」清单：在 HA 里 设置 → 加载项 → 加载项商店 → 右上角 ⋮ → 仓库
+# 添加 https://github.com/ZHOUYAN20092010/Guoqi 后，商店里就会出现「屯屯鼠」。
+# 之后的更新：改 config.yaml 的 version 并 push，HA 里就能看到更新并一键安装。
+name: 屯屯鼠
+url: https://github.com/ZHOUYAN20092010/Guoqi
+maintainer: ZHOUYAN20092010 <ZHOUYAN20092010@users.noreply.github.com>

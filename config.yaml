@@ -1,6 +1,11 @@
-name: 仓鼠囤
-version: "0.1.26"
-slug: expiry_keeper_v2
+# 本仓库同时是一个 HA「加载项仓库」（仓库根目录有 repository.yaml），
+# 在 HA 里添加本仓库 URL 后，商店里就会出现「屯屯鼠」，之后 push 新版本即可一键更新。
+# slug 从 expiry_keeper_v2 改成 tuntunshu：仓库安装后的完整 ID 是 <仓库ID>_tuntunshu，
+# 和原来的本地加载项 local_expiry_keeper_v2 不同，/data 也各管各的（迁移见 README「部署到 HA」）。
+name: 屯屯鼠
+version: "0.2.0"
+slug: tuntunshu
+url: https://github.com/ZHOUYAN20092010/Guoqi
 description: 食物与物品保质期管理（Vue 3 PWA + aiohttp + SQLite）
 arch:
   - aarch64
@@ -38,7 +43,9 @@ schema:
   barcode_api_timeout: int(1,60)
 build:
   args:
+    # 两个基础镜像都能换源：Python 跑后端，Node 在构建阶段打前端
     BUILD_FROM: docker.m.daocloud.io/library/python:3.13-slim
+    BUILD_NODE: docker.m.daocloud.io/library/node:22-alpine
 
 # 走 ingress：页面直接嵌在 HA 里打开，不弹新窗口，并且出现在左侧栏。
 # 前端为此做了三件事（缺一个就白屏）：资源改相对路径 + <base href> 由后端按
@@ -54,4 +61,4 @@ ingress_port: 8100
 # 下面两行在 Supervisor 2026.11 上不生效（info 里不返回这两个字段），
 # 侧栏图标/标题会退回加载项默认值。留着是为了兼容老版本，别指望改了就有变化。
 panel_icon: mdi:food-apple-outline
-panel_title: 仓鼠囤
+panel_title: 屯屯鼠

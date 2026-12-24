@@ -1,6 +1,6 @@
-# 保质期管家
+# 屯屯鼠
 
-跑在 Home Assistant 上的食物/物品保质期管理应用。前端是 Vue 3 PWA，后端是 Python + aiohttp + SQLite，打包成 HA 加载项，用**独立端口 + 自有子域名**作为主入口（不走 ingress，因为相机和 PWA 都需要顶层页面）。
+跑在 Home Assistant 上的食物/物品保质期管理应用（以前叫「仓鼠囤 / 保质期管家」，现在统一叫**屯屯鼠**）。前端是 Vue 3 PWA，后端是 Python + aiohttp + SQLite，打包成 HA 加载项，用**独立端口 + 自有子域名**作为主入口（不走 ingress，因为相机和 PWA 都需要顶层页面）。
 
 ---
 
@@ -64,10 +64,11 @@ backend/.venv/Scripts/python.exe scripts/seed_demo.py --reset   # 先撤再灌
 
 | 文件 | 作用 |
 |---|---|
-| `config.yaml` | HA 加载项清单：端口 8100、watchdog、可调参数（soon_days 等） |
-| `Dockerfile` | 加载项镜像，基础镜像走 DaoCloud 加速 |
-| `.dockerignore` | 构建时排除 node_modules / .venv，减小 context |
-| `scripts/pack-addon.sh` | 打一个干净的加载项目录，直接丢进 HA 的 `/addons` |
+| `config.yaml` | HA 加载项清单：name/slug（`tuntunshu`）、端口 8100、watchdog、可调参数（soon_days 等） |
+| `repository.yaml` | HA「加载项仓库」清单：HA 里添加本仓库 URL 后，商店会显示「屯屯鼠」 |
+| `Dockerfile` | 两阶段构建：Node 阶段在容器里 `npm ci && npm run build` 出前端，Python 阶段跑后端；基础镜像走 DaoCloud 加速 |
+| `.dockerignore` | 构建时排除 node_modules / .venv / dist / scripts，减小 context（注意前端源码要保留，容器里要现构建） |
+| `scripts/pack-addon.sh` | 可选：打一个干净的本地加载项目录丢进 HA 的 `/addons`（仓库安装用不到，留作离线/本地调试） |
 | `scripts/seed_demo.py` | 灌/撤演示数据，只动自己建的行，动手前整库备份 |
 | `.env.example` | 后端环境变量样例（复制成 `.env` 后改） |
 
@@ -628,55 +629,54 @@ stock_logs(           -- 库存流水：每次入库/出库一行，统计页的
 
 | 装法 | 能装加载项吗 | 怎么装 |
 |---|---|---|
-| HA OS（官方镜像烧到盒子/虚拟机） | ✅ | 本地加载项目录（本文主路径） |
-| HA Supervised（Debian 上装 supervisor） | ✅ | 同上，`/addons` 实际在 `/usr/share/hassio/addons` |
+| HA OS（官方镜像烧到盒子/虚拟机） | ✅ | 加载项仓库（本文主路径） |
+| HA Supervised（Debian 上装 supervisor） | ✅ | 同上；离线时也可退回本地加载项目录，`/addons` 实际在 `/usr/share/hassio/addons` |
 | HA Container（纯 docker，无 supervisor） | ❌ | 跳过本文，直接用最后的「纯 Docker 运行」 |
 
 判断方法：左侧栏有「设置 → 加载项」就是前两种；没有就只有容器。
 
-### 1. 打包
+### 1. 添加加载项仓库（主路径）
+
+仓库根目录有 `repository.yaml`，Supervisor 会把它当作「加载项仓库」；`Dockerfile` 的 Node 阶段在 HA 上现构建前端，
+所以 **GitHub 上只放源码**（`frontend/dist` 不进 git）。以后改 `version` 并 `git push`，在 HA 里点一下就能升级。
+
+1. 仓库已公开：<https://github.com/ZHOUYAN20092010/Guoqi>
+2. HA → 设置 → 加载项 → 加载项商店 → 右上角 ⋮ → **仓库** → 填上面的 URL → 添加
+   （在能打开 HA 的设备上点这个链接也行：[在 HA 里添加本仓库](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FZHOUYAN20092010%2FGuoqi)）
+3. 回到商店，搜索或往下拉找到「**屯屯鼠**」→ 点进去 → **安装**
+4. 第一次安装是 HA 上现场构建镜像：Node 阶段拉 `node:22-alpine`、`npm ci`（走 npmmirror）、`vite build`；
+   Python 阶段拉 `python:3.13-slim` 并装两个依赖。树莓派上约 5–10 分钟，日志滚动是正常的
+5. 启动。状态变绿、日志出现 `started ... "ha": true` 就成了
+
+> 为什么 slug 改成了 `tuntunshu`：旧的本地加载项完整 ID 是 `local_expiry_keeper_v2`，仓库版是 `<仓库ID>_tuntunshu`。
+> Supervisor 按完整 ID 分 `/data`，所以两个是独立加载项、可以并存——**先别卸载旧的**，数据搬完再清。
+
+### 2. 从旧的本地版（仓鼠囤 / 保质期管家）搬数据
+
+旧版的 `/data` 不会自动带到新版，用浏览器就能搬走大部分数据：
+
+1. 旧加载项 → 设置 → **导出**，下载 `expiry-backup.json`（物品、商品档案、品牌、食材、标签、分组、选项、流水都在里面）
+2. 新的「屯屯鼠」→ 设置 → **导入 JSON** → 覆盖导入
+3. **图片不在 JSON 里**（导出只带 `/media/xxx.jpg` 路径）：
+   - 能进文件的话，把旧数据目录 `media/` 里的图拷到新数据目录（路径见「5. 数据在哪、怎么搬家」）；
+   - 不行就重新传这几张图。
+4. 确认新版数据没问题后，卸载旧加载项，并删掉 `/addons/expiry_keeper_v2` 目录
+5. 旧的别再留着一起跑：`ha_bridge` 写的是同一组传感器 ID（见「7. 踩过的坑 ③」）
+
+### 3. 备选：本地加载项（加不了仓库时）
+
+只在 HA 访问不了 GitHub 时用：
 
 ```bash
-cd frontend && npm run build          # 必须先出 dist，pack 脚本会检查
-cd .. && bash scripts/pack-addon.sh   # 生成 .build/addon（约 900KB）
+bash scripts/pack-addon.sh            # 生成 .build/addon（后端 + 前端源码 + Dockerfile，约 1MB）
 ```
 
-脚本只拷必要文件（`config.yaml`、`Dockerfile`、`.dockerignore`、`backend/` 去掉 `.venv` 和 `data`、`frontend/dist`），
-所以 HA 上是**从源码构建**，不是在你这台电脑构建。
+HA 上仍然是 `Dockerfile` 现构建（前端在 Node 阶段构建），不用先在本机 `npm run build`。
 
-### 2. 把目录放进 HA 的 `/addons`
-
-`.build/addon` 里的内容要落到 HA 的 `/addons/expiry_keeper_v2/`（文件夹名随意，`slug` 才是身份）。
-`/addons` 不在共享目录里，得用下面任一种方式进去：
-
-**方式 A：Samba（Windows 最省事）**
-
-1. 加载项商店装 **Samba share** → 配置里把 `addons` 加进允许的目录，保存后启动
-2. 资源管理器打开 `\\<HA地址>\addons`（首次要输 HA 的账号密码）
-3. 新建文件夹 `expiry_keeper_v2`，把 `.build/addon` 里的**所有内容**（不是这个文件夹本身）拷进去
-
-**方式 B：SSH**
-
-装 **Advanced SSH & Web Terminal**，关掉保护模式，然后：
-
-```bash
-mkdir -p /addons/expiry_keeper_v2
-# 在电脑上执行（your-user 换成 HA 用户名）
-scp -r .build/addon/* your-user@<HA地址>:/addons/expiry_keeper_v2/
-```
-
-目录正确的话，`/addons/expiry_keeper_v2/config.yaml` 和 `Dockerfile` 应该在同级。
-
-> 这个仓库现在是**私有**的，不能加进「加载项仓库」——HA 拉 `repository.yaml` 时没有你的 GitHub 凭证，
-> 会直接报找不到。想让它出现在商店里自动更新，得把仓库转公开、根目录加一个 `repository.yaml`，
-> 并在 CI 里预构建镜像推到 ghcr（`config.yaml` 加 `image:`），否则每次更新都要在 HA 上重新构建。
-
-### 3. 安装并启动
-
-1. 设置 → 加载项 → 加载项商店 → 右上角 ⋮ → **检查更新**（不点这一步看不到新目录）
-2. 页面底部「本地加载项」出现「保质期管家」→ 点进去 → **安装**
-3. 第一次安装要现场构建镜像：拉 `python:3.13-slim` + 装两个依赖，树莓派上大约 2–5 分钟，期间日志会滚动
-4. 启动。状态变绿、日志出现 `started ... "ha": true` 就成了
+把 `.build/addon` 的内容落到 HA 的 `/addons/<目录名>/`（`slug` 才是身份，这里的 slug 是 `tuntunshu`）：
+Samba 装 **Samba share** 加载项后往 `\\<HA地址>\addons` 拷，或 SSH 用
+`scp -r .build/addon/* user@<HA地址>:/addons/<目录名>/`。
+然后 设置 → 加载项 → 加载项商店 → 右上角 ⋮ → **检查更新** → 底部「本地加载项」出现「屯屯鼠」→ 安装 → 启动。
 
 ### 4. 访问
 
@@ -694,8 +694,10 @@ scp -r .build/addon/* your-user@<HA地址>:/addons/expiry_keeper_v2/
 ```bash
 curl -X POST -H "Authorization: Bearer $SUPERVISOR_TOKEN" \
      -H 'Content-Type: application/json' -d '{"ingress_panel":true}' \
-     http://supervisor/addons/local_expiry_keeper_v2/options
+     http://supervisor/addons/<完整ID>/options
 ```
+
+完整 ID 在 `ha store` 或加载项页面 URL 里看：仓库版是 `<仓库ID>_tuntunshu`，本地版是 `local_<slug>`。
 
 > 注意：`config.yaml` 里写 `panel_icon` / `panel_title` 在 Supervisor 2026.11 上会被忽略
 > （info 里连字段都不返回），只有上面的 `ingress_panel` 有效。所以侧栏用的是加载项的默认图标。
@@ -728,13 +730,23 @@ HA 的 ingress 会把页面挂在 `/api/hassio_ingress/<token>/` 下，并且**�
 | 商品图片 | `/data/media/` | 图片字节不进数据库 |
 | 自动备份 | `/data/backup/` | 每次导入前留 5 份快照 |
 
-从本地开发环境搬到 HA：设置 → 导出（version 7 的 JSON，含食材字典）→ HA 里导入。
+`/data` 按**完整加载项 ID** 分目录（HAOS 宿主：`/mnt/data/supervisor/addons/data/<完整ID>/`，
+Samba 的 `addons` 共享或终端里一般对应 `/addons/data/<完整ID>/`）：
+
+| 装法 | 完整 ID |
+|---|---|
+| 旧的本地版 | `local_expiry_keeper_v2` |
+| 仓库版「屯屯鼠」 | `<仓库ID>_tuntunshu`（`ha store` 或加载项页面 URL 里看） |
+
+从本地开发环境搬到 HA、或从旧本地版搬到仓库版：设置 → 导出（version 7 的 JSON，含食材字典）→ 新加载项里导入。
 **JSON 只带图片路径、不带字节**，图片要另拷 `/data/media/`，否则商品显示成没图。
 
 ### 6. 升级
 
-改 `config.yaml` 的 `version`（比如 `0.1.0` → `0.1.1`，不改版本号 HA 不认新构建）→ 重新 `pack-addon.sh`
-→ 覆盖 `/addons/expiry_keeper_v2` → **重启 Supervisor**（见下）→ 加载项页面「检查更新」→ 更新。
+**仓库版（主路径）**：改 `config.yaml` 的 `version`（不改版本号 HA 不认新构建）→ `git push` →
+HA 里 设置 → 加载项 → 加载项商店 → 右上角 ⋮ → **检查更新**（让 Supervisor 重新拉一遍仓库，和 `ha store reload` 等价）
+→ 加载项页面出现「更新」→ 点更新，`/data` 保留。
+**本地版**：`pack-addon.sh` → 覆盖 `/addons/<目录>` → 重启 Supervisor → 「检查更新」→ 更新（见「7. 踩过的坑 ②」）。
 数据库结构变更由 `db.py` 的 `_MIGRATIONS` 在启动时自动补列，不需要手动 SQL。
 
 ### 7. 三个踩过的坑
@@ -771,11 +783,12 @@ ha supervisor restart      # 只重启 supervisor，HA 核心和其它加载项�
 
 ### 纯 Docker 运行（没有 supervisor 的情况）
 
+在仓库根目录构建即可（多阶段会把前端一起打进去，不需要先 `npm run build`）：
+
 ```bash
-cd E:/tools/guoqila
-docker build -t expiry-keeper:0.1.1 .build/addon
-docker run -d --name expiry --restart unless-stopped \
-  -p 8100:8100 -v /srv/expiry-data:/data expiry-keeper:0.1.1
+docker build -t tuntunshu:0.2.0 .
+docker run -d --name tuntunshu --restart unless-stopped \
+  -p 8100:8100 -v /srv/tuntunshu-data:/data tuntunshu:0.2.0
 ```
 
 这种跑法拿不到 `SUPERVISOR_TOKEN`，HA 传感器推不上去，要在加载项配置里手动填 `ha_url`
@@ -785,8 +798,11 @@ docker run -d --name expiry --restart unless-stopped \
 
 | 现象 | 原因 |
 |---|---|
-| 加载项商店里没有「保质期管家」 | 没点「检查更新」；或目录层级错了（`/addons/x/x/config.yaml` 多套了一层） |
-| 构建失败卡在拉镜像 | HA 连不上 Docker Hub，`Dockerfile` 已换 DaoCloud；换源就改 `config.yaml` 的 `build.args.BUILD_FROM` |
+| 商店里搜不到「屯屯鼠」 | 仓库 URL 没添加成功（看 Supervisor 日志）；或添加后没刷新商店（右上角 ⋮ → 检查更新） |
+| 本地加载项列表里没有「屯屯鼠」 | 没点「检查更新」；或目录层级错了（`/addons/x/x/config.yaml` 多套了一层） |
+| 构建很久，日志停在 npm | 第一次要拉两个镜像并 `npm ci` + `vite build`，属正常；网络慢只能等 |
+| 构建失败卡在拉镜像 | HA 连不上 Docker Hub，`Dockerfile` 已换 DaoCloud；换源就改 `config.yaml` 的 `build.args.BUILD_FROM` / `BUILD_NODE` |
+| 前端阶段 `npm ci` 失败 | `frontend/package-lock.json` 与 `package.json` 不同步，本机重新 `npm install` 后把 lock 提交 |
 | 启动报端口占用 | 宿主 8100 被别的服务占了，改 `ports` 两边端口号 |
 | 打开是白屏 | 走了 ingress；用 `:8100` 直连，或反代时不要加路径前缀 |
 | 状态反复重启 | 看加载项日志最后几行，`/data` 权限或 SQLite 打不开居多 |
