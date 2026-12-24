@@ -107,7 +107,7 @@ backend/.venv/Scripts/python.exe scripts/seed_demo.py --reset   # 先撤再灌
 | `views/PrintView.vue` | **标签打印页**：只列带条码的商品，勾选后 A4 网格排二维码，`window.print()` 走原生打印 | 改贴纸排版、改每页行列 |
 | `views/StatsView.vue` | 统计页：KPI 图标卡、出库趋势、出库分布（分组/品类环形图）、排行、库存构成 | 加图表 |
 | `views/SettingsView.vue` | 导入导出（含商品档案、品牌、标签与食材字典）、商品库 / 品牌管理 / 食材管理入口、第三方条码识别服务状态（只读，不含密钥） | 加设置项 |
-| `components/BarcodeLookup.vue` | **商品条码识别方式选择器**：把「本地扫描」（内嵌摄像头，html5-qrcode，扫到即 `v-model:barcode` 写回）和两家第三方接口（万维易源 / 极数本源）并排展示，各按钮带「预留/未配置/可用」小状态；点某家显式带 `provider=` 调 `/api/barcode/lookup`，成功 emit 结果，未配置/未接入原样展示后端 message；扫码页传 `:local-scan="false"` | 改条码识别交互或样式 |
+| `components/BarcodeLookup.vue` | **商品条码识别方式选择器**：把「本地扫描」（内嵌摄像头，html5-qrcode，扫到即 `v-model:barcode` 写回）和两家第三方接口（万维易源 / 极数本源）并排展示，各按钮带「预留/未配置/可用」小状态；点某家显式带 `provider=` 调 `/api/barcode/lookup`，成功 emit 结果，未配置/未接入原样展示后端 message；扫码页未建档卡片同样展示三选一 | 改条码识别交互或样式 |
 | `components/SideBar.vue` | **左侧栏，四段 + 一组固定入口**：分组（管清单）、标签与品牌（管商品库，品牌按名称平铺，段标题右侧「管理」进 `/brands`）、食材（也管清单，和分组可叠加；按大类分段，大类行点筛整类、右侧箭头只切换该类展开，类下缩进列「现在真有东西」的食材，末行「未归类」，标题右侧「管理」进 `/ingredients`），都能就地改名/删除；底部六格 新建分组/新建标签/商品库/扫码/统计/设置 同级排列。列表区独立滚动，入口始终可见 | 加侧栏入口、改分组或标签交互 |
 | `components/ExpireBar.vue` | **到期进度条**：清单、商品库、录入页预览共用。起点依次取生产日期 → 添加日期 → 入库日；颜色按剩余天数分绿/橙/红 | 改进度口径、改颜色档位 |
 | `components/OptionPicker.vue` | **分类 / 位置选择器**：下拉 + 「＋」弹层新建，两个表单页共用。记录上的值不在候选里时补一条「（旧值）」 | 改分类位置的录入方式 |
@@ -184,7 +184,7 @@ routes.create_item()
 
 **条码规则**：2~32 位字母、数字或短横线，统一大写、去空格，非空时全局唯一；空字符串表示没有条码。前端的扫码库（html5-qrcode）能识别的 EAN-13 / UPC / Code128 等都落在这个范围里。
 
-**第三方识别（预留口）**：录入页和商品档案页的条码字段旁把「本地扫描 / 万维易源 / 极数本源」全部摊开任选，扫码页未建档卡片展示两家第三方接口（不重复放本地扫描），点击显式带 `provider=` 调用 `GET /api/barcode/lookup?barcode=...&provider=...`。后端在 `backend/barcode_api.py` 里定义了可插拔的 `BarcodeProvider` 接口，目前注册了「万维易源（showapi）」适配器占位（`implemented=False`，尚未接入具体请求）。以后只要实现 `ShowApiProvider.lookup()`，再在加载项配置里填好 `barcode_api_provider / barcode_api_key / barcode_api_secret` 即可，路由、按钮、配置项都不用改。未配置或未接入时会返回可读的 `message` 直接展示，不会 500。
+**第三方识别（预留口）**：录入页和商品档案页的条码字段旁把「本地扫描 / 万维易源 / 极数本源」全部摊开任选，扫码页未建档卡片也展示全部三种（本地扫描可再扫一个新码，查不到就带着码去新建），点击显式带 `provider=` 调用 `GET /api/barcode/lookup?barcode=...&provider=...`。后端在 `backend/barcode_api.py` 里定义了可插拔的 `BarcodeProvider` 接口，目前注册了「万维易源（showapi）」适配器占位（`implemented=False`，尚未接入具体请求）。以后只要实现 `ShowApiProvider.lookup()`，再在加载项配置里填好 `barcode_api_provider / barcode_api_key / barcode_api_secret` 即可，路由、按钮、配置项都不用改。未配置或未接入时会返回可读的 `message` 直接展示，不会 500。
 
 **入库（+1）**：按商品档案新建一条 `items`，`expire_on = 购买日 + shelf_life_days`（档案里填 0 就不算，留空）。请求里带了 `expire_on` 就以请求为准（包装上印的日期更准）。**购买日来自 `added_on`，不传才是今天**——补录上周买的牛奶，到期日必须跟着购买日走，不能凭空多活一周。「记录购买」弹层里购买日、到期日、生产日是这一批各自的，不写回商品档案；同一商品隔几天再买就是新的一条批次。
 
@@ -786,9 +786,9 @@ ha supervisor restart      # 只重启 supervisor，HA 核心和其它加载项�
 在仓库根目录构建即可（多阶段会把前端一起打进去，不需要先 `npm run build`）：
 
 ```bash
-docker build -t tuntunshu:0.2.2 .
+docker build -t tuntunshu:0.2.3 .
 docker run -d --name tuntunshu --restart unless-stopped \
-  -p 8100:8100 -v /srv/tuntunshu-data:/data tuntunshu:0.2.2
+  -p 8100:8100 -v /srv/tuntunshu-data:/data tuntunshu:0.2.3
 ```
 
 这种跑法拿不到 `SUPERVISOR_TOKEN`，HA 传感器推不上去，要在加载项配置里手动填 `ha_url`

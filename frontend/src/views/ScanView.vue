@@ -185,6 +185,12 @@ function createFromCode() {
   void router.push({ path: '/sku/new', query: { code: missingCode.value } })
 }
 
+/** 未建档卡片里用本地扫描又扫到新码：按普通扫码处理，先去查库存 */
+function onRescan(code: string) {
+  manual.value = code
+  void lookup(code)
+}
+
 /** 第三方识别成功：带着条码和识别出的资料去新建商品页，用户核对后保存 */
 function onThirdPartyResult(res: BarcodeLookupResult) {
   const item = res.item
@@ -262,7 +268,12 @@ function onThirdPartyResult(res: BarcodeLookupResult) {
         <button class="btn btn-primary btn-block" type="button" @click="createFromCode">
           用这个码新建商品
         </button>
-        <BarcodeLookup :barcode="missingCode" :local-scan="false" block @result="onThirdPartyResult" />
+        <BarcodeLookup
+          v-model:barcode="missingCode"
+          block
+          @result="onThirdPartyResult"
+          @scanned="onRescan"
+        />
       </div>
       <div class="stock-links">
         <button class="link link-btn" type="button" @click="start">重新扫码</button>

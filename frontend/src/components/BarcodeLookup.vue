@@ -7,7 +7,7 @@
   - 本地扫描：调 html5-qrcode 打开摄像头，扫到条码直接写回绑定值（v-model:barcode）
   - 第三方：GET /api/barcode/lookup?barcode=...&provider=<key>
     显式带上 provider，后端按这个服务查；没有接入/没配密钥时把后端提示原样展示
-  - 扫码页本身就在扫，传 :local-scan="false" 只留两家第三方按钮
+  - 扫码页未建档卡片同样展示全部三种（本地扫描可再扫一个新码，查不到就走新建）
 
   【加/换第三方服务】只改后端 barcode_api.py 和加载项配置，这里不用动：
   按钮列表来自 /api/barcode/providers，拉不到时用下面的兜底列表。
