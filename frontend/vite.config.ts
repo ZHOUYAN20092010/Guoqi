@@ -10,6 +10,10 @@ export default defineConfig({
   // 同一份产物才能同时跑在「根路径直连」和「/api/hassio_ingress/<token>/」下。
   // 只写 '/' 的话，ingress 里会去 HA Core 根下找资源，直接白屏。
   base: './',
+  build: {
+    // 保留传统 @media / -webkit-backdrop-filter 前缀：审计脚本与老 WebView 都依赖它们
+    cssTarget: ['chrome87', 'safari14'],
+  },
   plugins: [
     vue(),
     VitePWA({

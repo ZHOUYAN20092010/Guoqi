@@ -11,13 +11,42 @@
     <base href="/" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0f172a" />
+    <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
     <meta name="description" content="食物与物品保质期管理" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="屯屯鼠" />
     <link rel="apple-touch-icon" href="./icon.svg" />
     <title>屯屯鼠</title>
+    <script>
+      // 首屏同步确定外观：?style=ubnt|apple|glass、?theme=light|dark 可临时指定，
+      // 否则读 localStorage；都没有时默认 UBNT 风格 + 跟随系统主题。
+      (function () {
+        var root = document.documentElement
+        var params = new URLSearchParams(location.search)
+        var style = params.get('style')
+        var theme = params.get('theme')
+        try {
+          if (style === 'ubnt' || style === 'apple' || style === 'glass') {
+            localStorage.setItem('guoqi:style', style)
+          } else {
+            style = localStorage.getItem('guoqi:style') || 'ubnt'
+          }
+          if (theme === 'light' || theme === 'dark') {
+            localStorage.setItem('guoqi:theme', theme)
+          } else {
+            theme = localStorage.getItem('guoqi:theme') || 'system'
+          }
+        } catch (err) {
+          /* 隐私模式下 localStorage 不可用，按默认值走 */
+          if (style !== 'ubnt' && style !== 'apple' && style !== 'glass') style = 'ubnt'
+          if (theme !== 'light' && theme !== 'dark') theme = 'system'
+        }
+        root.dataset.style = style
+        if (theme === 'light' || theme === 'dark') root.dataset.theme = theme
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>

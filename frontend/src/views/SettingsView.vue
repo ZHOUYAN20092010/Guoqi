@@ -10,6 +10,16 @@ import { computed, onMounted, ref } from 'vue'
 
 import { api } from '@/api/client'
 import { useItemsStore } from '@/stores/items'
+import {
+  STYLE_OPTIONS,
+  THEME_OPTIONS,
+  getStyle,
+  getTheme,
+  setStyle,
+  setTheme,
+  type StyleMode,
+  type ThemeMode,
+} from '@/utils/appearance'
 import type {
   BarcodeProvidersPayload,
   ImportResult,
@@ -21,6 +31,21 @@ import type {
 const message = ref('')
 const importError = ref('')
 const importing = ref(false)
+
+// 外观：风格（ubnt / apple / glass）与主题（system / light / dark）相互独立，
+// 切换后立刻写入 html[data-style] / html[data-theme] 并持久化到 localStorage
+const style = ref<StyleMode>(getStyle())
+const theme = ref<ThemeMode>(getTheme())
+
+function chooseStyle(value: StyleMode) {
+  style.value = value
+  setStyle(value)
+}
+
+function chooseTheme(value: ThemeMode) {
+  theme.value = value
+  setTheme(value)
+}
 
 const store = useItemsStore()
 
@@ -257,6 +282,45 @@ async function confirmImport() {
     </header>
 
     <div class="form">
+      <div class="form-section">
+        <h2 class="form-section-title">外观</h2>
+        <div class="appearance-group" role="radiogroup" aria-label="界面风格">
+          <button
+            v-for="opt in STYLE_OPTIONS"
+            :key="opt.value"
+            class="appearance-option"
+            :class="{ 'is-active': style === opt.value }"
+            type="button"
+            role="radio"
+            :aria-checked="style === opt.value"
+            @click="chooseStyle(opt.value)"
+          >
+            <strong>{{ opt.label }}</strong>
+            <small>{{ opt.desc }}</small>
+            <span v-if="opt.badge" class="appearance-tag">{{ opt.badge }}</span>
+          </button>
+        </div>
+        <div class="theme-row" role="radiogroup" aria-label="深浅主题">
+          <button
+            v-for="opt in THEME_OPTIONS"
+            :key="opt.value"
+            class="chip"
+            :class="{ 'is-active': theme === opt.value }"
+            type="button"
+            role="radio"
+            :aria-checked="theme === opt.value"
+            @click="chooseTheme(opt.value)"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+        <p class="settings-note">
+          风格与主题互相独立：UBNT 控制台偏紧凑、不用毛玻璃；Apple 简约使用分组圆角卡片；
+          Liquid Glass 在 Apple 布局上为侧栏、底栏和弹层启用毛玻璃。选择保存在本机，也可以
+          用地址参数 ?style=ubnt&amp;theme=dark 直接指定。
+        </p>
+      </div>
+
       <div class="form-section">
         <h2 class="form-section-title">商品</h2>
         <div class="form-group">
