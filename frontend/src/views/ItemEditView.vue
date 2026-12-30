@@ -39,6 +39,7 @@ import BarcodeLookup from '@/components/BarcodeLookup.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import ExpireBar from '@/components/ExpireBar.vue'
 import OptionPicker from '@/components/OptionPicker.vue'
+import SegThumb from '@/components/SegThumb.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -681,6 +682,7 @@ function goBack() {
           <div class="field">
             <span class="field-label">怎么填</span>
             <div class="segmented" role="tablist" aria-label="到期时间录入方式">
+              <SegThumb />
               <button
                 class="chip"
                 type="button"
@@ -847,6 +849,7 @@ function goBack() {
         <div class="form-group">
           <div class="field">
             <div class="segmented">
+              <SegThumb />
               <button
                 v-for="s in statusTabs"
                 :key="s.key"

@@ -20,6 +20,7 @@ import { useRouter } from 'vue-router'
 import { api } from '@/api/client'
 import { useItemsStore } from '@/stores/items'
 import type { IngredientReport, Stats, StatsReport } from '@/types'
+import SegThumb from '@/components/SegThumb.vue'
 
 const store = useItemsStore()
 const router = useRouter()
@@ -287,6 +288,7 @@ watch(days, () => {
         <p class="subtitle">{{ rangeText }}</p>
       </div>
       <div class="segmented seg-range" role="tablist" aria-label="统计区间">
+        <SegThumb />
         <button
           v-for="range in ranges"
           :key="range.days"
@@ -304,6 +306,7 @@ watch(days, () => {
 
     <!-- 统计分两块：食材 / 商品，口径独立 -->
     <div class="segmented stat-tabs" role="tablist" aria-label="统计对象">
+      <SegThumb />
       <button
         type="button"
         class="chip"

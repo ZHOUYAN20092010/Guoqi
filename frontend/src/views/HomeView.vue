@@ -23,6 +23,7 @@ import type { FilterKey, Item, Stats } from '@/types'
 
 import ExpireBar from '@/components/ExpireBar.vue'
 import CreateSheet from '@/components/CreateSheet.vue'
+import SegThumb from '@/components/SegThumb.vue'
 
 const store = useItemsStore()
 const router = useRouter()
@@ -405,6 +406,7 @@ async function deleteSelected() {
     </div>
 
     <div class="segmented home-tabs" role="tablist" aria-label="筛选">
+      <SegThumb />
       <button
         v-for="tab in tabs"
         :key="tab.key"

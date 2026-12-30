@@ -6162,3 +6162,88 @@ button.fab {
     opacity: 0.72;
   }
 }
+
+/* ============================================================
+   滑块指示器（分段控件 / 底部导航）+ 移动端中性玻璃质感
+   ============================================================ */
+.segmented { position: relative; }
+.segmented > .seg-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 560ms cubic-bezier(0.22, 0.8, 0.24, 1),
+    width 560ms cubic-bezier(0.22, 0.8, 0.24, 1),
+    height 560ms cubic-bezier(0.22, 0.8, 0.24, 1),
+    opacity 160ms ease;
+}
+.segmented > .seg-thumb.is-ready { opacity: 1; }
+:root[data-theme="dark"] .segmented > .seg-thumb { background: #636366; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.4); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .segmented > .seg-thumb { background: #636366; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.4); }
+}
+.segmented .chip { position: relative; z-index: 1; background: transparent; box-shadow: none; transition: color 0.2s var(--ease); }
+.segmented .chip.is-active { background: transparent; box-shadow: none; color: var(--text); }
+:root[data-style="ubnt"] .segmented > .seg-thumb {
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--separator);
+}
+
+/* 底部导航滑块 */
+.tabbar { position: fixed; }
+.tab-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: 16px;
+  background: var(--fill);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 620ms cubic-bezier(0.22, 0.8, 0.24, 1),
+    width 620ms cubic-bezier(0.22, 0.8, 0.24, 1),
+    height 620ms cubic-bezier(0.22, 0.8, 0.24, 1),
+    opacity 200ms ease;
+}
+.tab-indicator.is-ready { opacity: 1; }
+.tab-indicator.is-fading { animation: gq-tab-ind-fade 600ms cubic-bezier(0.22, 0.8, 0.24, 1); }
+@keyframes gq-tab-ind-fade { from { opacity: 0.25; } to { opacity: 1; } }
+.tab { position: relative; z-index: 1; }
+.tab.is-active { background: transparent; color: var(--text); }
+:root[data-style="ubnt"] .tab-indicator { border-radius: 0; background: color-mix(in srgb, var(--fill) 70%, transparent); }
+:root[data-style="ubnt"] .tab.is-active { background: transparent; color: var(--text); box-shadow: none; }
+:root[data-style="ubnt"] .tabbar { border-radius: 0; }
+
+.tabbar.is-shaking { animation: gq-bar-shake 360ms var(--ease); }
+.tab.is-shaking { animation: gq-tab-shake 360ms var(--ease); }
+@keyframes gq-bar-shake {
+  0%, 100% { translate: 0 0; }
+  25% { translate: -1px 0; }
+  50% { translate: 1px 0; }
+  75% { translate: -0.5px 0; }
+}
+@keyframes gq-tab-shake {
+  0%, 100% { translate: 0 0; scale: 1; }
+  20% { translate: -2px 0; scale: 0.98; }
+  40% { translate: 2px 0; scale: 1.01; }
+  60% { translate: -1.5px 0; scale: 0.99; }
+  80% { translate: 1px 0; scale: 1; }
+}
+
+/* 主操作悬浮按钮：中性半透明玻璃 */
+.fab {
+  background: color-mix(in srgb, var(--surface) 52%, transparent) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--separator);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12) !important;
+}
